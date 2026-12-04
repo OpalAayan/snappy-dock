@@ -1,0 +1,21 @@
+[package]
+name = "snappy-dock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+snappy-core = { workspace = true }
+snappy-wm = { workspace = true }
+snappy-icons = { workspace = true }
+tiny-skia = { workspace = true }
+cosmic-text = { workspace = true }
+smithay-client-toolkit = { workspace = true }
+wayland-client = { workspace = true }
+wayland-protocols = { workspace = true }
+wayland-protocols-wlr = { workspace = true }
+calloop = { workspace = true }
+calloop-wayland-source = { workspace = true }
+libc = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

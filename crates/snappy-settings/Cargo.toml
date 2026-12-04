@@ -1,0 +1,16 @@
+[package]
+name = "snappy-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "snappy-settings"
+path = "src/main.rs"
+
+[dependencies]
+iced = { workspace = true }
+snappy-core = { workspace = true }
+snappy-icons = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

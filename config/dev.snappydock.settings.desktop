@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Snappy Dock Settings
+Comment=Configure Snappy Dock layout, magnification, themes, and pinned apps
+Exec=snappy-settings
+Icon=preferences-desktop
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=dock;snappy;panel;launcher;hyprland;settings;
+StartupWMClass=dev.snappydock.settings

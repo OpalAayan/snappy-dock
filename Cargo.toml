@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/snappy-core",
+    "crates/snappy-wm",
+    "crates/snappy-icons",
+    "crates/snappy-dock",
+    "crates/snappy-settings",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+tiny-skia = "0.11"
+resvg = "0.44"
+image = { version = "0.25", default-features = false, features = ["png"] }
+cosmic-text = "0.19"
+smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop", "xkbcommon"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+calloop = "0.14"
+calloop-wayland-source = "0.4"
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "canvas", "image", "svg", "wayland", "smol"] }
+snappy-core = { path = "crates/snappy-core" }
+snappy-wm = { path = "crates/snappy-wm" }
+snappy-icons = { path = "crates/snappy-icons" }

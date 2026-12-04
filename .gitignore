@@ -1,25 +1,3 @@
-# Build artifacts
-daemon/build/
-*.o
-*.so
-snappydock-d
-build
-# Editor
-*.swp
-*.swo
-*~
-.vscode/
-.idea/
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Reference material (not part of the project)
-quickshell-docs/
-quickshell-examples/
-quickshell-web/
-hyprland-notes/
-snappy-dock-gtk*/
-moreqsstuff
-report
+/target
+Roadmap.md
+AGENTS.md

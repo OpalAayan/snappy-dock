@@ -1,0 +1,12 @@
+[package]
+name = "snappy-icons"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+snappy-core = { workspace = true }
+tiny-skia = { workspace = true }
+resvg = { workspace = true }
+image = { workspace = true }
+tracing = { workspace = true }

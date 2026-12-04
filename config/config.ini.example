@@ -8,16 +8,21 @@
 #
 # Format:
 #   Key=Value
+#   Section and key names are case-insensitive.
 #   Lines starting with # or ; are comments.
-#   Boolean values accept true/false, yes/no, or 1/0.
+#   Boolean values accept true/false, yes/no, 1/0, or on/off.
 #
-# After editing, restart the dock:
+# Changes to config.ini and ~/.config/snappy-dock/pinned are picked up
+# automatically via inotify, or you can trigger a reload manually:
 #
-#   snappy-dock --restart
-#
-# The dock reads this file through snappydock-d and applies it in QML.
+#   snappy-dock reload
 
 [Dock]
+# Window manager / compositor backend.
+# Values: auto, hyprland, sway, niri, mango.
+WM=auto
+
+# Screen edge where the dock is anchored.
 # Values: bottom, top, left, right.
 Position=bottom
 
@@ -30,30 +35,33 @@ Alignment=center
 # Layer-shell layer.
 # Higher layers appear above more windows.
 # Values: background, bottom, top, overlay.
-# IMPORTANT: If Mode=snappy, it is highly recommended to use Layer=overlay
-#            when using ExclusiveZone, otherwise fine.
-Layer=top
+Layer=overlay
 
-# Stretch the dock window across the whole screen width.
-# For left/right docks, this stretches across the full screen height.
+# Stretch the dock across the full screen width (or height for left/right).
 FullWidth=false
 
 # Reserve screen space for the dock so tiled windows don't overlap it.
-# Set to true to enable exclusive zone, false to disable.
-# (Backwards-compatible with numbers or auto: e.g. ExclusiveZone=48 or ExclusiveZone=auto)
+# Accepts false/true/auto or a fixed pixel count (e.g. ExclusiveZone=48).
+# NOTE: ExclusiveZone is ignored when AutoHideMode is always or dodge.
 ExclusiveZone=false
 
 # Exclusive zone size in pixels when ExclusiveZone=true.
 # 0 or auto: auto-calculate from dock size (static mode only).
 # Any positive number: reserve that exact pixel count (e.g. 48).
-# IMPORTANT: Auto-calculation does NOT work in snappy mode due to dynamic
-#            geometry changes. Set a fixed pixel value (e.g. 48) if using snappy mode.
 ExclusiveZoneValue=0
 
-# Hide the dock when it is not hovered.
-# NOTE: Using AutoHide together with ExclusiveZone is not recommended
-#       (the reserved space stays even when the dock is hidden), but it works.
-AutoHide=true
+# Auto-hide behavior mode.
+# Values:
+#   never  — always visible.
+#   always — hide whenever the cursor is not over the dock.
+#   dodge  — hide only when a window on the active workspace overlaps the dock.
+# (Legacy boolean AutoHide=true/false is still supported as fallback when
+#  AutoHideMode is omitted; explicit AutoHideMode always takes precedence.)
+AutoHideMode=never
+
+# Delay in milliseconds before the dock hides after the cursor leaves.
+# Range: 0–5000 ms. Default: 300.
+HotspotDelay=300
 
 # Command run by the launcher button.
 # Examples:
@@ -64,172 +72,120 @@ LauncherCmd=fuzzel
 
 # Where to place the launcher button.
 # Values: start, end, none.
-# none = no place dont render 
-# tip : pair this with Alignment start and end when FullWidth = true 
 LauncherPos=start
 
-# Text or icon for the launcher button.
+# Text or glyph for the launcher button.
 # "dots" (default), "0", "auto", "none", or empty show the default 9-dot grid.
-# Any other string is displayed as text using the configured font.
-# Example: 󱄅 (Requires Nerd Font)
+# Any other string is rendered as text using [Font] (Nerd Font glyphs supported).
+# Example: 󱄅
 LauncherIcon=dots
 
-# Size of the launcher icon.
-# 0 means scale automatically to roughly match IconSize.
+# Size of the launcher icon in pixels (0 = scale automatically to match IconSize).
 LauncherIconSize=0
 
-# Show a hover background for the launcher icon.
-LauncherHoverBg=false
+# Show a hover highlight behind the launcher button.
+LauncherHoverBg=true
 
-# Size of the launcher hover background.
-# 0 means scale automatically based on IconSize and padding.
+# Size of the launcher hover highlight in pixels (0 = auto).
 LauncherHoverBgSize=0
 
-
-# Show a hover background for dock icons.
-# When true, hovering over a dock icon shows a subtle background highlight.
-# Set to false to disable the hover background effect on dock icons.
+# Show a hover highlight behind dock app icons.
 IconHoverBg=true
 
 # Number of workspaces shown in the right-click "Move to workspace" menu.
-# Set this to match how many workspaces you normally use.
+# Range: 1–20.
 WorkspaceCount=5
 
-# Delay in milliseconds before the dock hides after the cursor leaves.
-# Lower values = dock disappears faster (more like macOS).
-# 0 means hide instantly when the cursor leaves.
-# Default: 300 (ms).
-HotspotDelay=800
-
 # Dock animation mode.
-# static  — fixed-size icons (default).
-# snappy  — macOS-style magnification: icons grow under the cursor
-#            and push neighbors sideways.
+# Values:
+#   static — fixed-size icons.
+#   snappy — macOS-style magnification: icons grow under the cursor
+#            and smoothly push neighbors apart.
 Mode=snappy
 
-# Magnification scale boost for snappy mode.
-# 0.0 means no magnification (icons don't grow).
-# 0.78 is the default (1.78x peak scale).
-# Maximum is 2.0 (3x peak scale).
-# Has no effect in static mode.
-Magnification=1
+# Magnification falloff curve used in snappy mode.
+# Values: gaussian, cosine, cubic, linear.
+Curve=gaussian
 
-# How many neighboring icons are visually affected by magnification.
-# Range: 1–6.  1 = only the hovered icon grows.
-# 3 (default) = the hovered icon plus ~2 neighbors on each side.
-# Higher values produce a wider, gentler curve.
-# Has no effect in static mode.
-Spread=2
+# Magnification scale boost for snappy mode (0.0–2.0).
+# 0.0 means no growth; 0.78 is 1.78x peak scale; 2.0 is 3.0x peak scale.
+Magnification=0.78
 
-# Gap between icon cells in the dock, in pixels.
-# Applies to both static and snappy modes.
-# 0 means icons touch with no gap.
-IconSpacing=3
+# Number of neighboring icons affected on each side in snappy mode (1–6).
+Spread=3
 
-# How much magnified icons push neighbors apart in snappy mode.
-# 0 means no separation (icons can overlap as they grow).
-# 0.5 (default) gives moderate breathing room.
-# 1.0 fully preserves the original gap between scaled icons (macOS feel).
-# Has no effect in static mode.
-RiseSpacing=1
+# Gap between icon cells in the dock, in pixels (>= 0).
+IconSpacing=2
 
-# Hold time in milliseconds before the dock contracts after the cursor leaves.
-# 0 means contract immediately (default).
-# Higher values make the dock linger in its expanded state, giving a smoother feel.
-# NOTE: If AutoHide=true, ContractDelay should always be LESS than HotspotDelay
-#       so the dock contracts before hiding (e.g. ContractDelay=300, HotspotDelay=800).
-# Range: 0–2000 ms.
-# Has no effect in static mode.
+# How much magnified icons push neighbors apart in snappy mode (0.0–2.0).
+# 0.0 = no push, 0.5 = balanced breathing room, 1.0 = preserve full gap.
+RiseSpacing=0.5
+
+# Hold time in milliseconds before the dock contracts after the cursor leaves (0–2000).
+# If AutoHideMode is enabled, keep ContractDelay < HotspotDelay so the dock
+# contracts cleanly before sliding away.
 ContractDelay=0
 
-
 [Icons]
+# Base icon size in logical pixels (8–256).
+# Common values: 32, 40, 48, 56, 64.
+IconSize=48
 
-# Icon size in pixels.
-# Good values: 32, 40, 48, 56, 64.
-IconSize=32.5
-
-# Qt icon theme name. Use default or leave empty for the system theme.
+# Icon theme name. Use "default" or leave empty for the system icon theme.
 # Example: Tela-dracula
-Theme=Tela-dracula
+Theme=default
 
-# Icon name used when an app icon cannot be found in the theme.
+# Fallback icon name when an app icon cannot be found in the theme.
 Fallback=application-x-executable
 
 [Margins]
-
-# Extra space between the dock and each screen edge, in pixels.
+# Extra space between the dock and each screen edge, in logical pixels.
 Top=0
-Bottom=0
+Bottom=5
 Left=0
 Right=0
 
 [Font]
+# Font family used for tooltips, context menus, and custom LauncherIcon glyphs.
+# Examples: Sans, Inter, Roboto, JetBrainsMono Nerd Font, FiraCode Nerd Font
+Family=Sans
 
-# Font family for all text
-# Examples: Sans, Inter, Roboto, JetBrainsMono Nerd Font, FiraCode Nerd Font etc.
-Family=Rubik
-
-# Font weight: Normal, Bold, Light, Medium, SemiBold
+# Font weight: Light, Normal, Medium, SemiBold, Bold
 Weight=Bold
 
 [Theme]
+# Color values support #RRGGBB, #RRGGBBAA, rgba(r, g, b, a), or transparent.
+# Menu colors inherit from matching dock colors when omitted.
 
-# Background color of the dock bar.
-# Supports Hex (#RRGGBB, #RRGGBBAA), rgba(), or transparent.
-# Examples:
-#   Background=#1E1E2ECC
-#   Background=#141218E6
+# Dock pill background and border.
 # Background=#1E1E2ECC
-
-# Outline / border color of the dock bar.
-# Examples:
-#   BorderColor=#FFFFFF1A
-#   BorderColor=#D0BCFF33
 # BorderColor=#FFFFFF1A
-
-# Border width in pixels (0 for no border).
 # BorderWidth=1
-
-# Corner radius of the dock bar in pixels.
 # Radius=16
 
-# Active running window dot indicator color.
-# Examples:
-#   DotActive=#D0BCFF
-#   DotActive=#CBA6F7
+# Running / active window dot indicator colors.
 # DotActive=#CBA6F7
-
-# Running (unfocused) window dot indicator color.
 # DotRunning=#FFFFFF80
 
-# Accent color used for active elements and menu indicators.
+# Accent and text colors.
 # AccentColor=#CBA6F7
-
-# Text color for labels and glyphs.
 # TextColor=#CDD6F4
 
-# Background highlight on icon hover.
+# Hover background highlights.
 # IconHoverBg=#FFFFFF1A
-
-# Background highlight on launcher button hover.
 # LauncherHoverBg=#FFFFFF24
 
-# Context menu background color.
-# MenuBg=#1E1E2EFA
-
-# Context menu border outline color.
+# Context menu colors.
+# MenuBg=#1E1E2EEB
 # MenuBorder=#FFFFFF1A
-
-# Context menu item hover highlight.
 # MenuHoverBg=#FFFFFF1A
-
-# Context menu text color.
 # MenuTextColor=#CDD6F4
-
-# Context menu active indicator and navigation chevron accent.
 # MenuAccent=#CBA6F7
-
-# Context menu separator line color.
 # MenuSeparator=#FFFFFF1A
 
+[IconOverrides]
+# Map window class names (case-insensitive) to a custom icon name or file path.
+# Examples:
+# firefox = firefox-nightly
+# org.wezfurlong.wezterm = terminal
+# sauerbraten = /usr/share/pixmaps/sauerbraten.png
