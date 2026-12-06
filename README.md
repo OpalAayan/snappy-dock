@@ -1,7 +1,7 @@
 <div align="center">
 
 <!-- PLACEHOLDER: Drop your Snappy Dock logo image at assets/logo.png -->
-<img src="assets/corky.png" alt="Snappy Dock Logo (add assets/logo.png)" width="120" />
+<img src="assets/logo.svg" alt="Snappy Dock Logo (add assets/logo.svg)" width="120" />
 
 # Snappy Dock
 
