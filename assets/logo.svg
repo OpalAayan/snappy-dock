@@ -5,71 +5,85 @@
       <rect width="512" height="512" rx="112" ry="112" />
     </clipPath>
 
-    <!-- Wide silky blurs (userSpaceOnUse prevents clip-edge darkening; pure neutral grays prevent 8-bit hue banding) -->
-    <filter id="silk-blur-wide" filterUnits="userSpaceOnUse" x="-240" y="-240" width="992" height="992">
-      <feGaussianBlur stdDeviation="44" />
-    </filter>
-    <filter id="silk-blur-fold" filterUnits="userSpaceOnUse" x="-240" y="-240" width="992" height="992">
+    <!-- Smooth satin blurs with wide userSpaceOnUse bounds so rsvg-convert never clips blur tails -->
+    <filter id="satin-wide" filterUnits="userSpaceOnUse" x="-360" y="-360" width="1232" height="1232">
       <feGaussianBlur stdDeviation="28" />
     </filter>
+    <filter id="satin-ridge" filterUnits="userSpaceOnUse" x="-360" y="-360" width="1232" height="1232">
+      <feGaussianBlur stdDeviation="20" />
+    </filter>
+    <filter id="satin-valley" filterUnits="userSpaceOnUse" x="-360" y="-360" width="1232" height="1232">
+      <feGaussianBlur stdDeviation="16" />
+    </filter>
 
-    <!-- Pure neutral monochrome base & right-side vignette (R=G=B eliminates dark-mode hue banding) -->
-    <linearGradient id="bg-base" x1="0%" y1="35%" x2="88%" y2="48%">
-      <stop offset="0%" stop-color="#1e1e1e" />
-      <stop offset="45%" stop-color="#0d0d0d" />
-      <stop offset="76%" stop-color="#030303" />
-      <stop offset="100%" stop-color="#000000" />
-    </linearGradient>
-
-    <linearGradient id="right-black" x1="42%" y1="25%" x2="90%" y2="48%">
+    <!-- Soft ambient falloff so waves melt seamlessly into pure #000000 toward the right -->
+    <linearGradient id="right-melt" gradientUnits="userSpaceOnUse" x1="160" y1="220" x2="430" y2="300">
       <stop offset="0%" stop-color="#000000" stop-opacity="0" />
-      <stop offset="62%" stop-color="#000000" stop-opacity="0.72" />
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.97" />
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.58" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.98" />
     </linearGradient>
+    <radialGradient id="bottom-right-melt" gradientUnits="userSpaceOnUse" cx="440" cy="460" r="280">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.94" />
+      <stop offset="60%" stop-color="#000000" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
   </defs>
 
-  <!-- ==================== 1. FLOWING SILK WAVE BACKGROUND ==================== -->
+  <!-- ==================== 1. FLOWING SATIN WAVE BACKGROUND ==================== -->
   <g clip-path="url(#icon-clip)">
-    <rect width="512" height="512" fill="url(#bg-base)" />
+    <!-- Pure obsidian base (right and upper-right half stay clean black) -->
+    <rect width="512" height="512" fill="#000000" />
 
-    <!-- Upper-left soft charcoal silk swell -->
-    <g filter="url(#silk-blur-wide)">
-      <path d="M -130 -130 L 185 -130 C 192 35, 205 160, 272 310 C 330 438, 375 520, 410 630 L -130 630 Z"
-            fill="#292929" />
+    <!-- Wave 1: Broad distant dark satin undertone sweeping diagonally across left half -->
+    <g filter="url(#satin-wide)">
+      <path d="M -220 -220 L 145 -220 C 165 -20, 195 145, 255 275 C 315 405, 375 505, 455 680 L -220 680 Z"
+            fill="#141414" />
     </g>
 
-    <!-- Dark S-curve fold valley separating upper swell and hero ridge -->
-    <g filter="url(#silk-blur-fold)">
-      <path d="M 92 -110 C 122 35, 118 158, 178 292 C 230 406, 294 505, 360 620 L 236 620 C 178 500, 124 392, 82 275 C 40 158, 34 40, 18 -110 Z"
-            fill="#080808" opacity="0.92" />
+    <!-- Wave 2: Upper-left broad sweeping silk wave (uniform soft charcoal top-left -> curved ridge) -->
+    <g filter="url(#satin-wide)">
+      <path d="M -220 -220 L 125 -220 C 145 -20, 165 100, 208 208 C 252 316, 305 405, 405 560 L 455 680 L -220 680 Z"
+            fill="#242424" />
+      <!-- Curved satin highlight starting well outside canvas to avoid cap halos -->
+      <path d="M -55 -140 C 15 -30, 75 72, 134 196 C 194 320, 262 422, 345 560"
+            fill="none" stroke="#2d2d2d" stroke-width="118" stroke-linecap="round" />
     </g>
 
-    <!-- Hero bright silver-charcoal silk ridge (mid-left sweeping to bottom-center) -->
-    <g filter="url(#silk-blur-fold)">
-      <path d="M -120 172 C -30 180, 44 212, 88 280 C 132 348, 180 450, 272 620 L 116 620 C 72 490, 36 398, -22 338 C -56 302, -88 288, -120 286 Z"
-            fill="#414141" />
+    <!-- Dark S-curve shadow trough separating Wave 2 and Wave 3 -->
+    <g filter="url(#satin-valley)">
+      <path d="M -160 102 C -45 128, 38 178, 96 268 C 148 350, 200 438, 295 585"
+            fill="none" stroke="#0c0c0c" stroke-width="58" stroke-linecap="round" />
     </g>
 
-    <!-- Crest highlight along hero wave -->
-    <g filter="url(#silk-blur-wide)">
-      <path d="M -90 222 C -8 234, 48 266, 86 332 C 124 398, 168 488, 218 595"
-            fill="none" stroke="#525252" stroke-width="48" stroke-linecap="round" opacity="0.46" />
+    <!-- Wave 3: Hero mid-left-to-bottom bright silk fold with curved 3D crest -->
+    <g filter="url(#satin-ridge)">
+      <path d="M -220 140 L -60 175 C 12 195, 58 232, 96 298 C 134 364, 165 435, 265 595 L 310 680 L -220 680 Z"
+            fill="#272727" />
+      <!-- Curved luminous crest following the exact S-bend of the fold -->
+      <path d="M -75 202 C 2 222, 48 258, 86 322 C 124 386, 162 465, 235 585"
+            fill="none" stroke="#424242" stroke-width="82" stroke-linecap="round" />
+      <!-- Subtle soft peak glint inside the crest -->
+      <path d="M -40 220 C 18 240, 52 274, 82 328 C 112 382, 148 455, 200 545"
+            fill="none" stroke="#494949" stroke-width="34" stroke-linecap="round" opacity="0.65" />
     </g>
 
-    <!-- Diagonal shadow fold above bottom-left corner -->
-    <g filter="url(#silk-blur-fold)">
-      <path d="M -110 322 C -36 346, 26 418, 116 620 L 34 620 C -16 482, -56 422, -110 398 Z"
-            fill="#0d0d0d" opacity="0.92" />
+    <!-- Shadow trough between Wave 3 and Wave 4 -->
+    <g filter="url(#satin-valley)">
+      <path d="M -140 318 C -45 352, 18 408, 128 570"
+            fill="none" stroke="#151515" stroke-width="52" stroke-linecap="round" />
     </g>
 
-    <!-- Bottom-left secondary silk swell -->
-    <g filter="url(#silk-blur-wide)">
-      <path d="M -110 398 C -30 424, 18 488, 76 620 L -110 620 Z"
-            fill="#3d3d3d" />
+    <!-- Wave 4: Bottom-left foreground silk wave -->
+    <g filter="url(#satin-ridge)">
+      <path d="M -220 350 L -75 388 C -15 412, 32 452, 118 595 L 150 680 L -220 680 Z"
+            fill="#2e2e2e" />
+      <path d="M -65 415 C -8 442, 36 485, 92 568"
+            fill="none" stroke="#404040" stroke-width="64" stroke-linecap="round" />
     </g>
 
-    <!-- Smoothly preserve deep black on the right half -->
-    <rect width="512" height="512" fill="url(#right-black)" />
+    <!-- Gentle melt into deep obsidian on right & lower-right -->
+    <rect width="512" height="512" fill="url(#right-melt)" />
+    <rect width="512" height="512" fill="url(#bottom-right-melt)" />
   </g>
 
   <!-- ==================== 2. REFERENCE AXES (SKETCHY MULTI-LINE) ==================== -->

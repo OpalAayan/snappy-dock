@@ -60,6 +60,11 @@ struct DragState {
     cursor_local_x: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ScrollbarDrag {
+    grab_offset_x: f32,
+}
+
 struct ShelfInner {
     palette: Palette,
     items: Vec<PreviewIconItem>,
@@ -67,6 +72,8 @@ struct ShelfInner {
     hovered_index: Option<usize>,
     hovered_unpin: bool,
     drag: Option<DragState>,
+    scrollbar_hovered: bool,
+    scrollbar_drag: Option<ScrollbarDrag>,
     slot_x_springs: Vec<CriticallyDampedSpring>,
     hover_scale_springs: Vec<CriticallyDampedSpring>,
     tilt_damper: ExpDamper,
@@ -85,6 +92,8 @@ impl Default for ShelfInner {
             hovered_index: None,
             hovered_unpin: false,
             drag: None,
+            scrollbar_hovered: false,
+            scrollbar_drag: None,
             slot_x_springs: Vec::new(),
             hover_scale_springs: Vec::new(),
             tilt_damper: ExpDamper::from_half_life(0.0, TILT_HALF_LIFE_SECS),
@@ -156,6 +165,53 @@ fn base_offset_x(bounds_w: f32, count: usize, scroll_x: f32) -> f32 {
         let clamped = scroll_x.clamp(0.0, cw - bounds_w);
         -clamped
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScrollbarGeom {
+    track_x: f32,
+    track_w: f32,
+    thumb_x: f32,
+    thumb_w: f32,
+    max_scroll: f32,
+}
+
+impl ScrollbarGeom {
+    fn hit_test(&self, lx: f32, ly: f32, h: f32) -> bool {
+        ly >= h - 20.0 && lx >= self.track_x - 6.0 && lx <= self.track_x + self.track_w + 6.0
+    }
+
+    fn hits_thumb(&self, lx: f32) -> bool {
+        lx >= self.thumb_x - 4.0 && lx <= self.thumb_x + self.thumb_w + 4.0
+    }
+
+    fn scroll_x_for_thumb_left(&self, thumb_left_x: f32) -> f32 {
+        let travel = (self.track_w - self.thumb_w).max(0.0);
+        if travel <= 0.0 || self.max_scroll <= 0.0 {
+            return 0.0;
+        }
+        ((thumb_left_x - self.track_x) / travel).clamp(0.0, 1.0) * self.max_scroll
+    }
+}
+
+fn scrollbar_geometry(w: f32, _h: f32, count: usize, scroll_x: f32) -> Option<ScrollbarGeom> {
+    let cw = content_width(count);
+    let max_scroll = (cw - w).max(0.0);
+    if max_scroll <= 0.0 || w <= 48.0 {
+        return None;
+    }
+    let track_x = 14.0;
+    let track_w = (w - 28.0).max(28.0);
+    let thumb_w = ((w / cw) * track_w).clamp(28.0, track_w);
+    let ratio = (scroll_x / max_scroll).clamp(0.0, 1.0);
+    let thumb_x = track_x + ratio * (track_w - thumb_w);
+    Some(ScrollbarGeom {
+        track_x,
+        track_w,
+        thumb_x,
+        thumb_w,
+        max_scroll,
+    })
 }
 
 fn unpin_badge_center(tile_x: f32, tile_y: f32, scale: f32) -> graphene::Point {
@@ -315,31 +371,46 @@ impl PinnedShelfWidget {
             let h = w_m.height() as f32;
             let (changed, cursor_name) = {
                 let mut st = w_m.imp().inner.borrow_mut();
-                if st.drag.is_some() {
+                if st.drag.is_some() || st.scrollbar_drag.is_some() {
                     return;
                 }
                 let count = st.items.len();
-                let (hi, hu) = hit_test_shelf(
-                    x as f32,
-                    y as f32,
-                    w,
-                    h,
-                    count,
-                    st.scroll_x,
-                    st.hovered_index,
-                    &st.hover_scale_springs,
-                );
-                let ch = st.hovered_index != hi || st.hovered_unpin != hu;
-                st.hovered_index = hi;
-                st.hovered_unpin = hu;
-                let cname = if hu {
-                    Some("pointer")
-                } else if hi.is_some() {
-                    Some("grab")
+                let sb_hit = scrollbar_geometry(w, h, count, st.scroll_x)
+                    .is_some_and(|g| g.hit_test(x as f32, y as f32, h));
+                if sb_hit {
+                    let ch = !st.scrollbar_hovered
+                        || st.hovered_index.is_some()
+                        || st.hovered_unpin;
+                    st.scrollbar_hovered = true;
+                    st.hovered_index = None;
+                    st.hovered_unpin = false;
+                    (ch, Some("pointer"))
                 } else {
-                    None
-                };
-                (ch, cname)
+                    let (hi, hu) = hit_test_shelf(
+                        x as f32,
+                        y as f32,
+                        w,
+                        h,
+                        count,
+                        st.scroll_x,
+                        st.hovered_index,
+                        &st.hover_scale_springs,
+                    );
+                    let ch = st.scrollbar_hovered
+                        || st.hovered_index != hi
+                        || st.hovered_unpin != hu;
+                    st.scrollbar_hovered = false;
+                    st.hovered_index = hi;
+                    st.hovered_unpin = hu;
+                    let cname = if hu {
+                        Some("pointer")
+                    } else if hi.is_some() {
+                        Some("grab")
+                    } else {
+                        None
+                    };
+                    (ch, cname)
+                }
             };
             w_m.set_cursor_from_name(cursor_name);
             if changed {
@@ -352,10 +423,11 @@ impl PinnedShelfWidget {
         motion.connect_leave(move |_| {
             let changed = {
                 let mut st = w_l.imp().inner.borrow_mut();
-                if st.drag.is_some() {
+                if st.drag.is_some() || st.scrollbar_drag.is_some() {
                     return;
                 }
-                let ch = st.hovered_index.is_some() || st.hovered_unpin;
+                let ch = st.scrollbar_hovered || st.hovered_index.is_some() || st.hovered_unpin;
+                st.scrollbar_hovered = false;
                 st.hovered_index = None;
                 st.hovered_unpin = false;
                 ch
@@ -376,12 +448,45 @@ impl PinnedShelfWidget {
         drag.connect_drag_begin(move |_, start_x, start_y| {
             let w = w_db.width() as f32;
             let h = w_db.height() as f32;
+            let sx = start_x as f32;
+            let sy = start_y as f32;
+            let sb_started = {
+                let mut st = w_db.imp().inner.borrow_mut();
+                let count = st.items.len();
+                if let Some(geom) = scrollbar_geometry(w, h, count, st.scroll_x)
+                    && geom.hit_test(sx, sy, h)
+                {
+                    st.scrollbar_hovered = true;
+                    st.hovered_index = None;
+                    st.hovered_unpin = false;
+                    st.drag = None;
+                    if geom.hits_thumb(sx) {
+                        st.scrollbar_drag = Some(ScrollbarDrag {
+                            grab_offset_x: sx - geom.thumb_x,
+                        });
+                    } else {
+                        st.scroll_x = geom.scroll_x_for_thumb_left(sx - geom.thumb_w * 0.5);
+                        st.scrollbar_drag = Some(ScrollbarDrag {
+                            grab_offset_x: geom.thumb_w * 0.5,
+                        });
+                    }
+                    true
+                } else {
+                    false
+                }
+            };
+            if sb_started {
+                w_db.set_cursor_from_name(Some("grabbing"));
+                w_db.queue_draw();
+                return;
+            }
+
             let action = {
                 let mut st = w_db.imp().inner.borrow_mut();
                 let count = st.items.len();
                 let (hi, hu) = hit_test_shelf(
-                    start_x as f32,
-                    start_y as f32,
+                    sx,
+                    sy,
                     w,
                     h,
                     count,
@@ -434,6 +539,24 @@ impl PinnedShelfWidget {
             };
             let local_x = (start_x + dx) as f32;
             let w = w_du.width() as f32;
+            let h = w_du.height() as f32;
+            let sb_updated = {
+                let mut st = w_du.imp().inner.borrow_mut();
+                if let Some(sb) = st.scrollbar_drag {
+                    let count = st.items.len();
+                    if let Some(geom) = scrollbar_geometry(w, h, count, st.scroll_x) {
+                        st.scroll_x = geom.scroll_x_for_thumb_left(local_x - sb.grab_offset_x);
+                    }
+                    true
+                } else {
+                    false
+                }
+            };
+            if sb_updated {
+                w_du.queue_draw();
+                return;
+            }
+
             let moved = {
                 let mut st = w_du.imp().inner.borrow_mut();
                 let count = st.items.len();
@@ -476,6 +599,20 @@ impl PinnedShelfWidget {
 
         let w_de = self.clone();
         drag.connect_drag_end(move |_, _, _| {
+            let sb_cursor = {
+                let mut st = w_de.imp().inner.borrow_mut();
+                if st.scrollbar_drag.take().is_some() {
+                    Some(if st.scrollbar_hovered { "pointer" } else { "" })
+                } else {
+                    None
+                }
+            };
+            if let Some(c) = sb_cursor {
+                w_de.set_cursor_from_name(if c.is_empty() { None } else { Some(c) });
+                w_de.queue_draw();
+                return;
+            }
+
             let reorder = {
                 let mut st = w_de.imp().inner.borrow_mut();
                 let count = st.items.len();
@@ -702,10 +839,8 @@ impl PinnedShelfWidget {
             }
         }
 
-        // 3. Soft edge fades + horizontal scrollbar when overflowing
-        let cw = content_width(count);
-        let max_scroll = (cw - w).max(0.0);
-        if max_scroll > 0.0 && w > 48.0 {
+        // 3. Soft edge fades + interactive horizontal scrollbar when overflowing
+        if let Some(sb) = scrollbar_geometry(w, h, count, st.scroll_x) {
             if st.scroll_x > 1.0 {
                 let fade_l = graphene::Rect::new(2.0, 2.0, 18.0, h - 4.0);
                 snapshot.append_linear_gradient(
@@ -718,7 +853,7 @@ impl PinnedShelfWidget {
                     ],
                 );
             }
-            if max_scroll - st.scroll_x > 1.0 {
+            if sb.max_scroll - st.scroll_x > 1.0 {
                 let fade_r = graphene::Rect::new(w - 20.0, 2.0, 18.0, h - 4.0);
                 snapshot.append_linear_gradient(
                     &fade_r,
@@ -731,22 +866,28 @@ impl PinnedShelfWidget {
                 );
             }
 
-            let track_x = 14.0;
-            let track_w = w - 28.0;
-            let track_y = h - 7.5;
+            let active = st.scrollbar_hovered || st.scrollbar_drag.is_some();
+            let bar_h = if active { 6.0 } else { 4.0 };
+            let bar_r = bar_h * 0.5;
+            let track_y = h - 8.0 - bar_r;
             fill_rounded_rect(
                 snapshot,
-                &graphene::Rect::new(track_x, track_y, track_w, 3.0),
-                1.5,
-                &rgba_with_alpha(p.outline_variant, 0.30),
+                &graphene::Rect::new(sb.track_x, track_y, sb.track_w, bar_h),
+                bar_r,
+                &rgba_with_alpha(p.outline_variant, if active { 0.48 } else { 0.32 }),
             );
-            let thumb_w = ((w / cw) * track_w).clamp(24.0, track_w);
-            let thumb_x = track_x + (st.scroll_x / max_scroll).clamp(0.0, 1.0) * (track_w - thumb_w);
+            let thumb_col = if st.scrollbar_drag.is_some() {
+                p.primary
+            } else if st.scrollbar_hovered {
+                rgba_with_alpha(p.primary, 0.85)
+            } else {
+                rgba_with_alpha(p.outline, 0.85)
+            };
             fill_rounded_rect(
                 snapshot,
-                &graphene::Rect::new(thumb_x, track_y, thumb_w, 3.0),
-                1.5,
-                &rgba_with_alpha(p.outline, 0.78),
+                &graphene::Rect::new(sb.thumb_x, track_y, sb.thumb_w, bar_h),
+                bar_r,
+                &thumb_col,
             );
         }
 
@@ -976,5 +1117,20 @@ mod tests {
             assert_eq!(visual_slot_index(i, None), i);
             assert_eq!(slot_display_number(i, None), i + 1);
         }
+    }
+
+    #[test]
+    fn scrollbar_geometry_and_scrub_mapping() {
+        assert!(scrollbar_geometry(600.0, 112.0, 4, 0.0).is_none());
+
+        let g0 = scrollbar_geometry(600.0, 112.0, 20, 0.0).expect("overflowing shelf");
+        assert!((g0.thumb_x - g0.track_x).abs() < 1e-4);
+        assert!((g0.scroll_x_for_thumb_left(g0.track_x) - 0.0).abs() < 1e-4);
+        assert!(
+            (g0.scroll_x_for_thumb_left(g0.track_x + g0.track_w - g0.thumb_w) - g0.max_scroll).abs()
+                < 1e-3
+        );
+        assert!(g0.hit_test(100.0, 106.0, 112.0));
+        assert!(!g0.hit_test(100.0, 60.0, 112.0));
     }
 }

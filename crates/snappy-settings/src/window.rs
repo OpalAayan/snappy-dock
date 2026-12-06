@@ -25,7 +25,7 @@ pub fn build_and_present(app: &gtk4::Application) {
         .resizable(true)
         .decorated(false)
         .build();
-    window.set_size_request(820, 560);
+    window.set_size_request(680, 520);
     window.add_css_class("app-window");
 
     // Apply initial CSS theme stylesheet
@@ -100,6 +100,7 @@ pub fn build_and_present(app: &gtk4::Application) {
         );
         let lbl = gtk4::Label::new(Some(page.title()));
         lbl.set_xalign(0.0);
+        lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         lbl.set_hexpand(true);
         let hint = gtk4::Label::new(Some(page.shortcut()));
         hint.add_css_class("muted-label");
@@ -191,7 +192,7 @@ pub fn build_and_present(app: &gtk4::Application) {
     footer.append(&theme_btn);
 
     let sidebar = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    sidebar.set_width_request(236);
+    sidebar.set_width_request(210);
     sidebar.set_hexpand(false);
     sidebar.add_css_class("sidebar");
     sidebar.append(&brand_handle);
@@ -202,6 +203,7 @@ pub fn build_and_present(app: &gtk4::Application) {
     // ── Header Bar ────────────────────────────────────────────────────────
     let header_title = gtk4::Label::new(Some(Page::Layout.title()));
     header_title.set_xalign(0.0);
+    header_title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     header_title.add_css_class("header-title");
     let header_sub = gtk4::Label::new(Some(Page::Layout.subtitle()));
     header_sub.set_xalign(0.0);
@@ -317,11 +319,33 @@ pub fn build_and_present(app: &gtk4::Application) {
     right_pane.append(&header_bar);
     right_pane.append(&stack);
 
-    let root_split = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    let root_split = gtk4::Paned::new(gtk4::Orientation::Horizontal);
+    root_split.add_css_class("root-split");
     root_split.set_hexpand(true);
     root_split.set_vexpand(true);
-    root_split.append(&sidebar);
-    root_split.append(&right_pane);
+    root_split.set_start_child(Some(&sidebar));
+    root_split.set_end_child(Some(&right_pane));
+    root_split.set_resize_start_child(false);
+    root_split.set_shrink_start_child(false);
+    root_split.set_resize_end_child(true);
+    root_split.set_shrink_end_child(true);
+    root_split.set_wide_handle(false);
+    root_split.set_position(252);
+    root_split.connect_position_notify(|paned| {
+        const MIN_SIDEBAR_W: i32 = 210;
+        let w = paned.width();
+        let max_w = if w > 0 {
+            380.min((w - 420).max(MIN_SIDEBAR_W))
+        } else {
+            380
+        };
+        let pos = paned.position();
+        if pos < MIN_SIDEBAR_W {
+            paned.set_position(MIN_SIDEBAR_W);
+        } else if pos > max_w {
+            paned.set_position(max_w);
+        }
+    });
     window.set_child(Some(&root_split));
 
     // ── Shell Sync Helper ─────────────────────────────────────────────────

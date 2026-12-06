@@ -163,7 +163,18 @@ window.app-window {{
 
 .sidebar {{
     background-color: {sidebar};
-    border-right: 1px solid {outline_variant};
+}}
+
+paned.root-split > separator {{
+    background-color: {outline_variant};
+    min-width: 1px;
+    min-height: 1px;
+    transition: background-color 140ms ease;
+}}
+
+paned.root-split > separator:hover,
+paned.root-split > separator:active {{
+    background-color: {primary};
 }}
 
 .header-bar {{

@@ -111,15 +111,26 @@ impl ThemePreviewWidget {
             Cow::Borrowed(&st.items[..st.items.len().min(MAX_MINI_APPS)])
         };
 
+        let is_dark = p.bg.red() < 0.5;
+        let preview_bg = if is_dark {
+            gtk4::gdk::RGBA::new(0.078, 0.075, 0.098, 1.0) // #141319 charcoal-lavender
+        } else {
+            p.bg
+        };
+        let preview_grid = if is_dark {
+            gtk4::gdk::RGBA::new(0.224, 0.212, 0.259, 1.0) // #393642
+        } else {
+            p.outline_variant
+        };
         let viewport = graphene::Rect::new(0.0, 0.0, w, h);
         snapshot.push_rounded_clip(&rounded_rect(&viewport, 12.0));
-        snapshot.append_color(&p.bg, &viewport);
+        snapshot.append_color(&preview_bg, &viewport);
         draw_dot_grid(
             snapshot,
             &viewport,
             14.0,
             0.85,
-            &rgba_with_alpha(p.outline_variant, 0.45),
+            &rgba_with_alpha(preview_grid, 0.45),
         );
 
         let has_launcher = cfg.launcher_pos != LauncherPos::None;
@@ -295,6 +306,6 @@ impl ThemePreviewWidget {
         );
 
         snapshot.pop();
-        stroke_rounded_rect(snapshot, &viewport, 12.0, 1.0, &p.outline_variant);
+        stroke_rounded_rect(snapshot, &viewport, 12.0, 1.0, &preview_grid);
     }
 }

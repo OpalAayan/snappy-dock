@@ -183,9 +183,20 @@ impl PlacementWidget {
         stroke_rounded_rect(snapshot, &bezel, 12.0, 1.5, &p.outline);
 
         // Hardware-clipped inner desktop backdrop + 1-pass dot grid
+        let is_dark = p.bg.red() < 0.5;
+        let screen_bg = if is_dark {
+            gtk4::gdk::RGBA::new(0.078, 0.075, 0.098, 1.0) // #141319 charcoal-lavender
+        } else {
+            p.bg
+        };
+        let screen_grid = if is_dark {
+            gtk4::gdk::RGBA::new(0.224, 0.212, 0.259, 1.0) // #393642
+        } else {
+            p.outline_variant
+        };
         snapshot.push_rounded_clip(&rounded_rect(&screen, 7.0));
-        snapshot.append_color(&p.bg, &screen);
-        draw_dot_grid(snapshot, &screen, 14.0, 0.9, &rgba_with_alpha(p.outline_variant, 0.55));
+        snapshot.append_color(&screen_bg, &screen);
+        draw_dot_grid(snapshot, &screen, 14.0, 0.9, &rgba_with_alpha(screen_grid, 0.55));
 
         // 4 clickable edge hit bands
         for pos in [Position::Top, Position::Bottom, Position::Left, Position::Right] {

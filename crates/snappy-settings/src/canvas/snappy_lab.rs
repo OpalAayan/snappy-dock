@@ -675,13 +675,13 @@ impl SnappyLabWidget {
         // ── 2. Lower Live Spring Dock Strip Panel ────────────────────────
         let dock_panel = metrics.dock_rect;
         snapshot.push_rounded_clip(&rounded_rect(&dock_panel, 12.0));
-        snapshot.append_color(&p.bg, &dock_panel);
+        snapshot.append_color(&graph_bg, &dock_panel);
         draw_dot_grid(
             snapshot,
             &dock_panel,
             14.0,
             0.85,
-            &rgba_with_alpha(p.outline_variant, 0.42),
+            &rgba_with_alpha(graph_grid, 0.42),
         );
 
         let icon_base = (st.cfg.icon_size as f32) * metrics.px_scale;
@@ -752,7 +752,7 @@ impl SnappyLabWidget {
         }
 
         snapshot.pop();
-        stroke_rounded_rect(snapshot, &dock_panel, 12.0, 1.0, &p.outline_variant);
+        stroke_rounded_rect(snapshot, &dock_panel, 12.0, 1.0, &graph_grid);
     }
 }
 
