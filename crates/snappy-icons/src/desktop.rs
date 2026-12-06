@@ -10,6 +10,9 @@ use snappy_core::config::DockConfig;
 const DEFAULT_XDG_DATA_DIRS: &str = "/usr/local/share:/usr/share";
 const FLATPAK_SYSTEM_APPS: &str = "/var/lib/flatpak/exports/share/applications";
 
+/// Maximum number of cached window-class to icon-name resolutions kept in [`DesktopResolver`].
+pub const MAX_DESKTOP_CACHE: usize = 512;
+
 /// Builds the ordered, deduplicated list of XDG `.desktop` application directories.
 pub fn desktop_search_dirs(
     xdg_data_home: Option<&OsStr>,
@@ -133,12 +136,28 @@ fn sorted_desktop_filenames(dir: &Path) -> Vec<String> {
         let Some(name) = name_os.to_str() else {
             continue;
         };
-        if name.len() >= 9 && name.to_ascii_lowercase().ends_with(".desktop") {
+        if let Some(idx) = name.len().checked_sub(8)
+            && idx > 0
+            && name.is_char_boundary(idx)
+            && name[idx..].eq_ignore_ascii_case(".desktop")
+        {
             names.push(name.to_string());
         }
     }
     names.sort();
     names
+}
+
+fn contains_ascii_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
 /// Resolves compositor window class names to XDG icon names using `.desktop` files
@@ -148,7 +167,9 @@ pub struct DesktopResolver {
     dirs: Vec<PathBuf>,
     overrides: BTreeMap<String, String>,
     fallback_icon: String,
-    cache: HashMap<String, Option<String>>,
+    cache: HashMap<String, (Option<String>, u64)>,
+    cache_clock: u64,
+    max_cache_entries: usize,
 }
 
 impl DesktopResolver {
@@ -173,14 +194,22 @@ impl DesktopResolver {
             overrides: normalized_overrides,
             fallback_icon,
             cache: HashMap::new(),
+            cache_clock: 0,
+            max_cache_entries: MAX_DESKTOP_CACHE,
         }
     }
 
     /// Clears the `.desktop` lookup cache and reloads `[IconOverrides]` and fallback icon.
     pub fn reload_from_config(&mut self, cfg: &DockConfig) {
         self.cache.clear();
+        self.cache_clock = 0;
         self.overrides = normalize_overrides(cfg.icon_overrides.clone());
         self.fallback_icon = cfg.icon_fallback.clone();
+    }
+
+    /// Returns the number of cached class-resolution entries.
+    pub fn cache_len(&self) -> usize {
+        self.cache.len()
     }
 
     /// Returns the configured fallback icon name.
@@ -203,8 +232,10 @@ impl DesktopResolver {
             return Some(override_icon.clone());
         }
 
-        if let Some(cached) = self.cache.get(&lower) {
-            return cached.clone();
+        if let Some(entry) = self.cache.get_mut(&lower) {
+            self.cache_clock = self.cache_clock.saturating_add(1);
+            entry.1 = self.cache_clock;
+            return entry.0.clone();
         }
 
         let resolved = self
@@ -217,8 +248,31 @@ impl DesktopResolver {
         if resolved.is_none() {
             tracing::debug!("No .desktop icon match for class '{trimmed}'");
         }
-        self.cache.insert(lower, resolved.clone());
+        self.insert_cache(lower, resolved.clone());
         resolved
+    }
+
+    fn insert_cache(&mut self, key: String, value: Option<String>) {
+        if self.max_cache_entries == 0 {
+            return;
+        }
+        self.cache_clock = self.cache_clock.saturating_add(1);
+        if let Some(slot) = self.cache.get_mut(&key) {
+            *slot = (value, self.cache_clock);
+            return;
+        }
+        while self.cache.len() >= self.max_cache_entries {
+            let Some(oldest) = self
+                .cache
+                .iter()
+                .min_by_key(|(_, (_, tick))| *tick)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.cache.remove(&oldest);
+        }
+        self.cache.insert(key, (value, self.cache_clock));
     }
 
     /// Resolves `class_name` to an icon name, falling back to `fallback_icon` if unmatched.
@@ -276,8 +330,7 @@ impl DesktopResolver {
     fn search_substring(&self, lower_class: &str) -> Option<String> {
         for dir in &self.dirs {
             for filename in sorted_desktop_filenames(dir) {
-                let lower_name = filename.to_ascii_lowercase();
-                if lower_name.contains(lower_class)
+                if contains_ascii_case_insensitive(&filename, lower_class)
                     && let Some(icon) = try_desktop_icon_file(&dir.join(&filename))
                 {
                     return Some(icon);
@@ -634,5 +687,16 @@ Icon=another-wrong-icon
         assert_eq!(apps[0].class_name, "firefox");
         assert_eq!(apps[1].name, "Visual Studio Code");
         assert_eq!(apps[1].class_name, "Code");
+    }
+
+    #[test]
+    fn desktop_cache_is_bounded() {
+        let tmp = TempDir::new("bounded_desktop");
+        let mut resolver =
+            DesktopResolver::with_dirs(vec![tmp.path.clone()], BTreeMap::new(), String::new());
+        for i in 0..(MAX_DESKTOP_CACHE + 25) {
+            let _ = resolver.resolve_desktop_icon(&format!("ephemeral-app-{i}"));
+        }
+        assert_eq!(resolver.cache_len(), MAX_DESKTOP_CACHE);
     }
 }

@@ -1,556 +1,28 @@
 //! Hyprland IPC (Socket1) and event stream (Socket2) backend.
 
-use std::ffi::OsStr;
-use std::io::{self, Read, Write};
+mod events;
+mod ipc;
+mod parse;
+
+pub use events::{EventBuffer, parse_socket2_line};
+pub use ipc::{
+    DispatchStep, DispatchSyntax, detect_dispatch_syntax_from_responses, format_dispatch_steps,
+    parse_hyprland_version, resolve_socket_paths,
+};
+pub use parse::parse_snapshot_json;
+
+use std::io::{self, Read};
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use serde::de::{self, Visitor};
-use serde::{Deserialize, Deserializer};
-use snappy_core::state::{MonitorInfo, WindowInfo, window_ids_match};
 use snappy_core::wm_types::{WindowAction, WmCapabilities, WmEvent, WmSnapshot};
 
+use self::ipc::{detect_dispatch_syntax, ipc_request_at};
+use self::parse::HyprClient;
 use crate::{WmBackend, WmError, launcher};
-
-const SOCKET_IO_TIMEOUT: Duration = Duration::from_secs(2);
-const MAX_EVENT_BUFFER_BYTES: usize = 64 * 1024;
-
-/// Hyprland IPC dispatch command syntax detected at startup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DispatchSyntax {
-    /// Traditional `dispatch <dispatcher> <args>` syntax.
-    Legacy,
-    /// Hyprland v0.55+ Lua config provider `dispatch hl.dsp.*` syntax.
-    Lua,
-}
-
-/// Single command step produced by [`format_dispatch_steps`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DispatchStep {
-    pub cmd: String,
-    pub sleep_after_ms: u64,
-}
-
-/// Resolves Hyprland Socket1 and Socket2 paths from `XDG_RUNTIME_DIR` and
-/// `HYPRLAND_INSTANCE_SIGNATURE`.
-pub fn resolve_socket_paths(
-    xdg_runtime_dir: Option<&OsStr>,
-    his: Option<&OsStr>,
-) -> Result<(PathBuf, PathBuf), WmError> {
-    let his = his
-        .filter(|v| !v.is_empty())
-        .ok_or(WmError::EnvMissing("HYPRLAND_INSTANCE_SIGNATURE"))?;
-
-    if let Some(xrd) = xdg_runtime_dir.filter(|v| !v.is_empty()) {
-        let dir = PathBuf::from(xrd).join("hypr").join(his);
-        let socket1 = dir.join(".socket.sock");
-        if socket1.exists() {
-            return Ok((socket1, dir.join(".socket2.sock")));
-        }
-    }
-
-    let tmp_dir = PathBuf::from("/tmp/hypr").join(his);
-    let tmp_socket1 = tmp_dir.join(".socket.sock");
-    if tmp_socket1.exists() {
-        return Ok((tmp_socket1, tmp_dir.join(".socket2.sock")));
-    }
-
-    Err(WmError::Io(io::Error::new(
-        io::ErrorKind::NotFound,
-        format!("cannot find Hyprland socket for HIS={}", his.to_string_lossy()),
-    )))
-}
-
-/// Parses a `vMAJOR.MINOR` token from Hyprland's `version` response (e.g. `v0.57.2` -> `(0, 57)`).
-pub fn parse_hyprland_version(resp: &str) -> Option<(u32, u32)> {
-    for (idx, _) in resp.match_indices('v') {
-        let rest = &resp[idx + 1..];
-        let major_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
-        if major_len == 0 {
-            continue;
-        }
-        let after_major = &rest[major_len..];
-        let Some(after_dot) = after_major.strip_prefix('.') else {
-            continue;
-        };
-        let minor_len = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
-        if minor_len == 0 {
-            continue;
-        }
-        if let (Ok(major), Ok(minor)) = (
-            rest[..major_len].parse::<u32>(),
-            after_dot[..minor_len].parse::<u32>(),
-        ) {
-            return Some((major, minor));
-        }
-    }
-    None
-}
-
-/// Determines [`DispatchSyntax`] from `version` and optional `status`/`systeminfo` responses.
-pub fn detect_dispatch_syntax_from_responses(
-    version_resp: &str,
-    info_resp: Option<&str>,
-) -> DispatchSyntax {
-    let Some((major, minor)) = parse_hyprland_version(version_resp) else {
-        return DispatchSyntax::Legacy;
-    };
-    if major == 0 && minor < 55 {
-        return DispatchSyntax::Legacy;
-    }
-    if info_resp.is_some_and(|info| info.to_ascii_lowercase().contains("configprovider: lua")) {
-        DispatchSyntax::Lua
-    } else {
-        DispatchSyntax::Legacy
-    }
-}
-
-/// Formats a [`WindowAction`] into ordered Hyprland Socket1 dispatch steps.
-pub fn format_dispatch_steps(
-    syntax: DispatchSyntax,
-    action: &WindowAction,
-) -> Vec<DispatchStep> {
-    match action {
-        WindowAction::Focus { id } => match syntax {
-            DispatchSyntax::Legacy => vec![
-                DispatchStep {
-                    cmd: format!("dispatch focuswindow address:{id}"),
-                    sleep_after_ms: 5,
-                },
-                DispatchStep {
-                    cmd: "dispatch alterzorder top".to_string(),
-                    sleep_after_ms: 0,
-                },
-            ],
-            DispatchSyntax::Lua => vec![
-                DispatchStep {
-                    cmd: format!("dispatch hl.dsp.focus({{ window = \"address:{id}\" }})"),
-                    sleep_after_ms: 0,
-                },
-                DispatchStep {
-                    cmd: format!(
-                        "dispatch hl.dsp.window.alter_zorder({{ mode = \"top\", window = \"address:{id}\" }})"
-                    ),
-                    sleep_after_ms: 0,
-                },
-                DispatchStep {
-                    cmd: "dispatch hl.dsp.focus({ window = \"activewindow\" })".to_string(),
-                    sleep_after_ms: 0,
-                },
-            ],
-        },
-        WindowAction::Close { id } => match syntax {
-            DispatchSyntax::Legacy => vec![DispatchStep {
-                cmd: format!("dispatch closewindow address:{id}"),
-                sleep_after_ms: 0,
-            }],
-            DispatchSyntax::Lua => vec![DispatchStep {
-                cmd: format!("dispatch hl.dsp.window.close({{ window = \"address:{id}\" }})"),
-                sleep_after_ms: 0,
-            }],
-        },
-        WindowAction::ToggleFloat { id } => match syntax {
-            DispatchSyntax::Legacy => vec![DispatchStep {
-                cmd: format!("dispatch togglefloating address:{id}"),
-                sleep_after_ms: 0,
-            }],
-            DispatchSyntax::Lua => vec![DispatchStep {
-                cmd: format!(
-                    "dispatch hl.dsp.window.float({{ window = \"address:{id}\", action = \"toggle\" }})"
-                ),
-                sleep_after_ms: 0,
-            }],
-        },
-        WindowAction::ToggleFullscreen { id } => match syntax {
-            DispatchSyntax::Legacy => vec![
-                DispatchStep {
-                    cmd: format!("dispatch focuswindow address:{id}"),
-                    sleep_after_ms: 5,
-                },
-                DispatchStep {
-                    cmd: "dispatch alterzorder top".to_string(),
-                    sleep_after_ms: 5,
-                },
-                DispatchStep {
-                    cmd: "dispatch fullscreen".to_string(),
-                    sleep_after_ms: 0,
-                },
-            ],
-            DispatchSyntax::Lua => vec![DispatchStep {
-                cmd: format!(
-                    "dispatch hl.dsp.window.fullscreen({{ window = \"address:{id}\", action = \"toggle\" }})"
-                ),
-                sleep_after_ms: 0,
-            }],
-        },
-        WindowAction::MoveToWorkspace { id, workspace_id } => match syntax {
-            DispatchSyntax::Legacy => vec![DispatchStep {
-                cmd: format!("dispatch movetoworkspace {workspace_id},address:{id}"),
-                sleep_after_ms: 0,
-            }],
-            DispatchSyntax::Lua => vec![DispatchStep {
-                cmd: format!(
-                    "dispatch hl.dsp.window.move({{ workspace = \"{workspace_id}\", window = \"address:{id}\" }})"
-                ),
-                sleep_after_ms: 0,
-            }],
-        },
-        WindowAction::LaunchCmd { cmd } => vec![DispatchStep {
-            cmd: format!("dispatch exec [silent] {cmd}"),
-            sleep_after_ms: 0,
-        }],
-        WindowAction::CloseAll { .. } | WindowAction::LaunchClass { .. } => Vec::new(),
-    }
-}
-
-// ── JSON snapshot deserialization ───────────────────────────────────────────
-
-#[derive(Debug, Default, Deserialize)]
-struct HyprWorkspaceRef {
-    #[serde(default)]
-    id: i32,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(untagged)]
-enum HyprMonitorRef {
-    Id(i32),
-    Name(String),
-    #[default]
-    Null,
-}
-
-fn default_scale() -> f64 {
-    1.0
-}
-
-#[derive(Debug, Deserialize)]
-struct HyprMonitor {
-    #[serde(default)]
-    id: i32,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    x: i32,
-    #[serde(default)]
-    y: i32,
-    #[serde(default)]
-    width: i32,
-    #[serde(default)]
-    height: i32,
-    #[serde(default = "default_scale")]
-    scale: f64,
-    #[serde(default)]
-    transform: u32,
-    #[serde(default, rename = "activeWorkspace")]
-    active_workspace: HyprWorkspaceRef,
-    #[serde(default)]
-    focused: bool,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct HyprActiveWindow {
-    #[serde(default)]
-    address: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct HyprClient {
-    #[serde(default)]
-    address: String,
-    #[serde(default)]
-    class: String,
-    #[serde(default)]
-    title: String,
-    #[serde(default)]
-    at: [i32; 2],
-    #[serde(default)]
-    size: [i32; 2],
-    #[serde(default)]
-    workspace: HyprWorkspaceRef,
-    #[serde(default)]
-    monitor: HyprMonitorRef,
-    #[serde(default)]
-    mapped: bool,
-    #[serde(default)]
-    hidden: bool,
-    #[serde(default)]
-    floating: bool,
-    #[serde(default, deserialize_with = "deserialize_bool_or_int")]
-    fullscreen: bool,
-}
-
-fn deserialize_bool_or_int<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct BoolOrIntVisitor;
-
-    impl<'de> Visitor<'de> for BoolOrIntVisitor {
-        type Value = bool;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a boolean or integer")
-        }
-
-        fn visit_bool<E: de::Error>(self, v: bool) -> Result<bool, E> {
-            Ok(v)
-        }
-
-        fn visit_i64<E: de::Error>(self, v: i64) -> Result<bool, E> {
-            Ok(v != 0)
-        }
-
-        fn visit_u64<E: de::Error>(self, v: u64) -> Result<bool, E> {
-            Ok(v != 0)
-        }
-
-        fn visit_unit<E: de::Error>(self) -> Result<bool, E> {
-            Ok(false)
-        }
-
-        fn visit_none<E: de::Error>(self) -> Result<bool, E> {
-            Ok(false)
-        }
-    }
-
-    deserializer.deserialize_any(BoolOrIntVisitor)
-}
-
-/// Parses raw JSON responses from `j/clients`, `j/activewindow`, and `j/monitors`
-/// into a [`WmSnapshot`].
-pub fn parse_snapshot_json(
-    clients_json: &str,
-    active_json: &str,
-    monitors_json: &str,
-) -> Result<WmSnapshot, WmError> {
-    let raw_monitors: Vec<HyprMonitor> = serde_json::from_str(monitors_json)?;
-    let raw_active: HyprActiveWindow = serde_json::from_str(active_json)?;
-    let raw_clients: Vec<HyprClient> = serde_json::from_str(clients_json)?;
-
-    let monitors: Vec<MonitorInfo> = raw_monitors
-        .into_iter()
-        .map(|m| MonitorInfo {
-            id: m.id,
-            name: m.name,
-            x: m.x,
-            y: m.y,
-            width: m.width,
-            height: m.height,
-            scale: m.scale,
-            transform: m.transform,
-            active_workspace_id: m.active_workspace.id,
-            focused: m.focused,
-        })
-        .collect();
-
-    let active_window_id = Some(raw_active.address)
-        .map(|a| a.trim().to_string())
-        .filter(|a| !a.is_empty());
-
-    let windows: Vec<WindowInfo> = raw_clients
-        .into_iter()
-        .map(|c| {
-            let monitor = match c.monitor {
-                HyprMonitorRef::Id(id) => monitors
-                    .iter()
-                    .find(|m| m.id == id)
-                    .map(|m| m.name.clone())
-                    .unwrap_or_else(|| id.to_string()),
-                HyprMonitorRef::Name(name) => name,
-                HyprMonitorRef::Null => String::new(),
-            };
-
-            let active = active_window_id
-                .as_deref()
-                .is_some_and(|aid| window_ids_match(&c.address, aid));
-
-            WindowInfo {
-                id: c.address,
-                class_name: c.class,
-                title: c.title,
-                icon: String::new(),
-                x: c.at[0],
-                y: c.at[1],
-                w: c.size[0],
-                h: c.size[1],
-                monitor,
-                workspace_id: c.workspace.id,
-                mapped: c.mapped,
-                hidden: c.hidden,
-                floating: c.floating,
-                fullscreen: c.fullscreen,
-                active,
-            }
-        })
-        .collect();
-
-    let focused_mon = monitors.iter().find(|m| m.focused);
-    let active_monitor = focused_mon.map(|m| m.name.clone());
-    let active_workspace_id = focused_mon.map(|m| m.active_workspace_id);
-
-    Ok(WmSnapshot {
-        windows,
-        monitors,
-        active_window_id,
-        active_workspace_id,
-        active_monitor,
-    })
-}
-
-// ── Socket2 line parsing & persistent buffer ────────────────────────────────
-
-/// Parses a single Hyprland Socket2 event line into a [`WmEvent`], if relevant.
-pub fn parse_socket2_line(line: &str) -> Option<WmEvent> {
-    let trimmed = line.trim_end_matches(['\r', '\n']);
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    let Some((event, data)) = trimmed.split_once(">>") else {
-        return match trimmed {
-            "configreloaded" => Some(WmEvent::NeedsResync),
-            _ => None,
-        };
-    };
-
-    match event {
-        "activewindowv2" => Some(WmEvent::ActiveWindowChanged {
-            id: data.to_string(),
-        }),
-        "openwindow" | "fullscreen" | "configreloaded" => Some(WmEvent::NeedsResync),
-        "closewindow" => Some(WmEvent::WindowClosed {
-            id: data.to_string(),
-        }),
-        "movewindowv2" => {
-            let mut parts = data.splitn(3, ',');
-            let id = parts.next()?.trim();
-            let ws_str = parts.next()?.trim();
-            if id.is_empty() {
-                return None;
-            }
-            let workspace_id = ws_str.parse::<i32>().ok()?;
-            Some(WmEvent::WindowMovedWorkspace {
-                id: id.to_string(),
-                workspace_id,
-            })
-        }
-        "workspacev2" => {
-            let ws_str = data.split(',').next()?.trim();
-            let workspace_id = ws_str.parse::<i32>().ok()?;
-            Some(WmEvent::WorkspaceChanged { workspace_id })
-        }
-        "changefloatingmode" => {
-            let mut parts = data.splitn(2, ',');
-            let id = parts.next()?.trim();
-            let mode = parts.next()?.trim();
-            if id.is_empty() {
-                return None;
-            }
-            let floating = match mode {
-                "1" | "true" => true,
-                "0" | "false" => false,
-                _ => return None,
-            };
-            Some(WmEvent::WindowFloatingChanged {
-                id: id.to_string(),
-                floating,
-            })
-        }
-        "focusedmon" | "focusedmonv2" => {
-            let mut parts = data.splitn(2, ',');
-            let monitor = parts.next()?.trim();
-            if monitor.is_empty() {
-                return None;
-            }
-            let workspace_id = parts
-                .next()
-                .map(str::trim)
-                .and_then(|ws| ws.parse::<i32>().ok());
-            Some(WmEvent::FocusedMonitorChanged {
-                monitor: monitor.to_string(),
-                workspace_id,
-            })
-        }
-        "windowtitlev2" => {
-            let mut parts = data.splitn(2, ',');
-            let id = parts.next()?.trim();
-            if id.is_empty() {
-                return None;
-            }
-            let title = parts.next().unwrap_or_default().to_string();
-            Some(WmEvent::WindowTitleChanged {
-                id: id.to_string(),
-                title,
-            })
-        }
-        _ => None,
-    }
-}
-
-/// Persistent line-oriented buffer for non-blocking Socket2 reads.
-#[derive(Debug, Default)]
-pub struct EventBuffer {
-    buf: Vec<u8>,
-}
-
-impl EventBuffer {
-    /// Creates an empty [`EventBuffer`].
-    pub fn new() -> Self {
-        Self {
-            buf: Vec::with_capacity(4096),
-        }
-    }
-
-    /// Clears all buffered bytes.
-    pub fn clear(&mut self) {
-        self.buf.clear();
-    }
-
-    /// Appends raw bytes, protecting against unbounded growth above 64 KiB.
-    pub fn push_bytes(&mut self, bytes: &[u8]) {
-        if self.buf.len().saturating_add(bytes.len()) > MAX_EVENT_BUFFER_BYTES {
-            tracing::warn!(
-                buffered = self.buf.len(),
-                incoming = bytes.len(),
-                "Socket2 event buffer exceeded {} bytes; discarding buffered data",
-                MAX_EVENT_BUFFER_BYTES
-            );
-            self.buf.clear();
-            if bytes.len() <= MAX_EVENT_BUFFER_BYTES {
-                self.buf.extend_from_slice(bytes);
-            }
-            return;
-        }
-        self.buf.extend_from_slice(bytes);
-    }
-
-    /// Extracts all complete newline-delimited events, keeping any trailing partial line.
-    pub fn drain_events(&mut self) -> Vec<WmEvent> {
-        let mut events = Vec::new();
-        let mut start = 0;
-
-        while let Some(rel_nl) = self.buf[start..].iter().position(|&b| b == b'\n') {
-            let nl_idx = start + rel_nl;
-            let line = String::from_utf8_lossy(&self.buf[start..nl_idx]);
-            if let Some(ev) = parse_socket2_line(&line) {
-                events.push(ev);
-            }
-            start = nl_idx + 1;
-        }
-
-        if start > 0 {
-            self.buf.drain(..start);
-        }
-
-        events
-    }
-}
-
-// ── HyprlandBackend ─────────────────────────────────────────────────────────
 
 /// Hyprland window manager backend backed by Socket1 (queries/dispatch) and
 /// non-blocking Socket2 (event stream).
@@ -618,62 +90,6 @@ impl HyprlandBackend {
     }
 }
 
-fn ipc_request_at(socket1_path: &PathBuf, cmd: &str) -> Result<String, WmError> {
-    let mut stream = UnixStream::connect(socket1_path)?;
-    stream.set_read_timeout(Some(SOCKET_IO_TIMEOUT))?;
-    stream.set_write_timeout(Some(SOCKET_IO_TIMEOUT))?;
-    stream.write_all(cmd.as_bytes())?;
-
-    let mut resp = String::new();
-    stream.read_to_string(&mut resp)?;
-    Ok(resp)
-}
-
-fn detect_dispatch_syntax(socket1_path: &PathBuf) -> DispatchSyntax {
-    let version_resp = match ipc_request_at(socket1_path, "version") {
-        Ok(resp) => resp,
-        Err(err) => {
-            tracing::warn!(error = %err, "Failed to query Hyprland version; defaulting to Legacy dispatch syntax");
-            return DispatchSyntax::Legacy;
-        }
-    };
-
-    let Some((major, minor)) = parse_hyprland_version(&version_resp) else {
-        return DispatchSyntax::Legacy;
-    };
-    if major == 0 && minor < 55 {
-        return DispatchSyntax::Legacy;
-    }
-
-    // Query lightweight `status` (~3ms) first; only fall back to `systeminfo`
-    // (~1.8s hardware probe) if `status` fails or omits `configProvider:`.
-    let provider_resp = match ipc_request_at(socket1_path, "status") {
-        Ok(resp) if resp.to_ascii_lowercase().contains("configprovider:") => Some(resp),
-        Ok(_) => {
-            tracing::debug!("Hyprland status omitted configProvider; falling back to systeminfo");
-            match ipc_request_at(socket1_path, "systeminfo") {
-                Ok(resp) => Some(resp),
-                Err(err) => {
-                    tracing::warn!(error = %err, "Failed to query Hyprland systeminfo; defaulting to Legacy dispatch syntax");
-                    None
-                }
-            }
-        }
-        Err(err) => {
-            tracing::debug!(error = %err, "Failed to query Hyprland status; falling back to systeminfo");
-            match ipc_request_at(socket1_path, "systeminfo") {
-                Ok(resp) => Some(resp),
-                Err(err) => {
-                    tracing::warn!(error = %err, "Failed to query Hyprland systeminfo; defaulting to Legacy dispatch syntax");
-                    None
-                }
-            }
-        }
-    };
-
-    detect_dispatch_syntax_from_responses(&version_resp, provider_resp.as_deref())
-}
-
 impl WmBackend for HyprlandBackend {
     fn name(&self) -> &'static str {
         "hyprland"
@@ -700,6 +116,7 @@ impl WmBackend for HyprlandBackend {
         };
 
         let mut buf = [0u8; 4096];
+        let mut events = Vec::new();
         let mut disconnected = false;
         let mut fatal_err: Option<io::Error> = None;
 
@@ -712,6 +129,9 @@ impl WmBackend for HyprlandBackend {
                 }
                 Ok(n) => {
                     self.event_buffer.push_bytes(&buf[..n]);
+                    // Drain after every chunk so multi-chunk bursts of valid events never trip
+                    // the 64 KiB single-line overflow guard.
+                    self.event_buffer.drain_events_into(&mut events);
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                     break;
@@ -741,7 +161,7 @@ impl WmBackend for HyprlandBackend {
             }
         }
 
-        let events = self.event_buffer.drain_events();
+        self.event_buffer.drain_events_into(&mut events);
 
         if disconnected {
             self.event_stream = None;
@@ -797,8 +217,12 @@ impl WmBackend for HyprlandBackend {
 
 #[cfg(test)]
 mod tests {
+    use super::events::MAX_EVENT_BUFFER_BYTES;
+    use super::ipc::MAX_IPC_RESPONSE_BYTES;
     use super::*;
+    use std::ffi::OsStr;
     use std::fs;
+    use std::io::Write;
     use std::os::unix::net::UnixListener;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
@@ -1279,6 +703,44 @@ mod tests {
                 id: "0x99".to_string()
             }]
         );
+
+        // Chunked oversized runaway line followed by newline + valid event recovers cleanly.
+        let chunk = vec![b'x'; 4096];
+        for _ in 0..17 {
+            buf.push_bytes(&chunk);
+        }
+        buf.push_bytes(b"tail_of_runaway\nclosewindow>>0xaa\n");
+        assert_eq!(
+            buf.drain_events(),
+            vec![WmEvent::WindowClosed {
+                id: "0xaa".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn socket1_rejects_oversized_response() {
+        let tmp = TempDirGuard::temp("oversized_s1");
+        let s1_path = tmp.path().join(".socket.sock");
+        let listener = UnixListener::bind(&s1_path).unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut req = [0u8; 64];
+            let _ = conn.read(&mut req);
+            let chunk = vec![b'z'; 64 * 1024];
+            let mut sent = 0usize;
+            while sent <= MAX_IPC_RESPONSE_BYTES + 65_536 {
+                if conn.write_all(&chunk).is_err() {
+                    break;
+                }
+                sent += chunk.len();
+            }
+        });
+
+        let err = ipc_request_at(&s1_path, "j/clients").unwrap_err();
+        assert!(matches!(err, WmError::InvalidResponse(_)), "got {err:?}");
+        let _ = server.join();
     }
 
     #[test]

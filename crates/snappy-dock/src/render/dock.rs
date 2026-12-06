@@ -1,21 +1,19 @@
-//! Pure CPU `tiny-skia` static dock renderer.
-//!
-//! Renders the dock background pill, optional border, hover highlights,
-//! launcher 9-dot grid, cached application icons, and running-instance dot
-//! indicators into a caller-provided buffer, then swizzles RGBA -> BGRA for
-//! Wayland `wl_shm` (`ARGB8888` on little-endian).
+//! Pure CPU `tiny-skia` dock background, icon, launcher, and dot rendering.
 
 use snappy_core::color::Color;
 use snappy_core::config::{DockConfig, DockMode};
 use snappy_icons::cache::IconCache;
 use tiny_skia::{
-    FillRule, FilterQuality, Paint, Path, PathBuilder, PixmapMut, PixmapPaint, Rect as SkiaRect,
-    Stroke, Transform,
+    FillRule, FilterQuality, PathBuilder, PixmapMut, PixmapPaint, Transform,
 };
 
+use super::primitives::{draw_inset_border, rounded_rect_path, solid_paint, swizzle_rgba_to_bgra};
 use crate::layout::{DisplayItem, DockLayout, FRect, ItemLayout};
 use crate::snappy::SnappyAnimator;
 use crate::text::{TextEngine, TextStyle};
+
+/// Alpha for overflow dot (`Theme.qml::dotSmall` 0.25 * 0.6 opacity = 0.15 ≈ 38/255).
+const OVERFLOW_DOT_COLOR: Color = Color::from_rgba(255, 255, 255, 38);
 
 /// Returns `true` when `launcher_icon` selects the default 9-dot grid instead of text/glyph.
 pub fn uses_default_launcher_dots(launcher_icon: &str) -> bool {
@@ -23,20 +21,6 @@ pub fn uses_default_launcher_dots(launcher_icon: &str) -> bool {
         launcher_icon.trim().to_ascii_lowercase().as_str(),
         "" | "0" | "none" | "auto" | "dots"
     )
-}
-
-/// Standard cubic-Bezier circle approximation factor `4 * (sqrt(2) - 1) / 3`.
-const KAPPA: f32 = 0.552_284_8;
-
-/// Alpha for overflow dot (`Theme.qml::dotSmall` 0.25 * 0.6 opacity = 0.15 ≈ 38/255).
-const OVERFLOW_DOT_COLOR: Color = Color::from_rgba(255, 255, 255, 38);
-
-/// Swizzles a premultiplied RGBA pixel buffer in-place to premultiplied BGRA
-/// (`wl_shm::Format::Argb8888` on little-endian).
-pub fn swizzle_rgba_to_bgra(buf: &mut [u8]) {
-    for px in buf.as_chunks_mut::<4>().0 {
-        px.swap(0, 2);
-    }
 }
 
 /// Renders the complete static dock into `buf` (`width_px * height_px * 4` bytes)
@@ -306,23 +290,16 @@ fn draw_pill_background(
     }
 
     if cfg.theme.border_width > 0 && cfg.theme.border_color.a > 0 {
-        let border_w = cfg.theme.border_width as f32 * scale;
-        let inset = border_w * 0.5;
-        let bw = pill_w - border_w;
-        let bh = pill_h - border_w;
-        if bw > 0.0 && bh > 0.0 {
-            let border_r = (radius - inset).max(0.0);
-            if let Some(border_path) =
-                rounded_rect_path(pill_x + inset, pill_y + inset, bw, bh, border_r)
-            {
-                let paint = solid_paint(cfg.theme.border_color);
-                let stroke = Stroke {
-                    width: border_w,
-                    ..Default::default()
-                };
-                pixmap.stroke_path(&border_path, &paint, &stroke, Transform::identity(), None);
-            }
-        }
+        draw_inset_border(
+            pixmap,
+            pill_x,
+            pill_y,
+            pill_w,
+            pill_h,
+            radius,
+            cfg.theme.border_width as f32 * scale,
+            cfg.theme.border_color,
+        );
     }
 }
 
@@ -556,44 +533,6 @@ fn draw_dots(
     }
 }
 
-fn solid_paint(color: Color) -> Paint<'static> {
-    let mut paint = Paint::default();
-    paint.set_color(tiny_skia::Color::from_rgba8(
-        color.r, color.g, color.b, color.a,
-    ));
-    paint.anti_alias = true;
-    paint
-}
-
-fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<Path> {
-    if !x.is_finite() || !y.is_finite() || w <= 0.0 || h <= 0.0 {
-        return None;
-    }
-
-    let r = radius.max(0.0).min(w * 0.5).min(h * 0.5);
-    if r <= 0.001 {
-        let rect = SkiaRect::from_xywh(x, y, w, h)?;
-        return Some(PathBuilder::from_rect(rect));
-    }
-
-    let c = r * KAPPA;
-    let right = x + w;
-    let bottom = y + h;
-
-    let mut pb = PathBuilder::new();
-    pb.move_to(x + r, y);
-    pb.line_to(right - r, y);
-    pb.cubic_to(right - r + c, y, right, y + r - c, right, y + r);
-    pb.line_to(right, bottom - r);
-    pb.cubic_to(right, bottom - r + c, right - r + c, bottom, right - r, bottom);
-    pb.line_to(x + r, bottom);
-    pb.cubic_to(x + r - c, bottom, x, bottom - r + c, x, bottom - r);
-    pb.line_to(x, y + r);
-    pb.cubic_to(x, y + r - c, x + r - c, y, x + r, y);
-    pb.close();
-    pb.finish()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -690,13 +629,6 @@ mod tests {
     }
 
     #[test]
-    fn swizzle_rgba_to_bgra_swaps_r_and_b_in_place() {
-        let mut buf = [10, 20, 30, 40, 255, 128, 0, 200];
-        swizzle_rgba_to_bgra(&mut buf);
-        assert_eq!(buf, [30, 20, 10, 40, 0, 128, 255, 200]);
-    }
-
-    #[test]
     fn render_dock_zero_sized_or_empty_is_safe_and_cleared() {
         let tmp = TempDir::new("empty");
         let mut cache = test_icon_cache(&tmp);
@@ -707,7 +639,6 @@ mod tests {
         render_dock(&cfg, &empty_layout, None, &mut cache, 1.0, &mut buf, 2, 2);
         assert!(buf.iter().all(|&b| b == 0));
 
-        // Zero dimensions do not panic
         render_dock(&cfg, &empty_layout, None, &mut cache, 1.0, &mut [], 0, 0);
     }
 
@@ -731,15 +662,11 @@ mod tests {
 
         render_dock(&cfg, &layout, Some(0), &mut cache, 1.0, &mut buf, w, h);
 
-        // Background corner pixel (0,0) with radius=0 should be BGRA of RGB(10, 20, 30) -> [30, 20, 10, 255]
         assert_eq!(&buf[0..4], &[30, 20, 10, 255]);
 
-        // Inside the red kitty icon center: icon_rect is at (71, 11, 48, 48) -> center (95, 35)
         let icon_center_idx = ((35 * w + 95) * 4) as usize;
-        // Pure red #ff0000 swizzled to BGRA -> [0, 0, 255, 255]
         assert_eq!(&buf[icon_center_idx..icon_center_idx + 4], &[0, 0, 255, 255]);
 
-        // Inside the active dot pill of kitty: rect (88, 67, 14, 4) -> pixel (95, 69)
         let dot_idx = ((69 * w + 95) * 4) as usize;
         let expected_dot_bgra = cfg.theme.dot_active.to_premultiplied_bgra();
         assert_eq!(&buf[dot_idx..dot_idx + 4], &expected_dot_bgra);
@@ -763,7 +690,6 @@ mod tests {
 
         render_dock(&cfg, &layout, None, &mut cache, scale, &mut buf, w_px, h_px);
 
-        // kitty icon_rect logical center: (11 + 24, 11 + 24) = (35, 35) -> physical (52, 52)
         let idx = ((52 * w_px + 52) * 4) as usize;
         assert_eq!(&buf[idx..idx + 4], &[0, 0, 255, 255]);
     }
@@ -805,11 +731,9 @@ mod tests {
 
         render_dock(&cfg, &layout, Some(0), &mut cache, 1.0, &mut buf, w, h);
 
-        // Border pixel along top edge (x = w/2, y = 0) should be green in BGRA: [0, 255, 0, 255]
         let top_mid = ((w / 2) * 4) as usize;
         assert_eq!(&buf[top_mid..top_mid + 4], &[0, 255, 0, 255]);
 
-        // Overflow 3rd dot exists and renders over black background (non-zero pixel at its center)
         let overflow_dot = &layout.items[0].dots[2];
         assert!(overflow_dot.is_overflow);
         let dx = (overflow_dot.rect.x + overflow_dot.rect.w * 0.5).floor() as u32;
@@ -865,7 +789,6 @@ mod tests {
             }
         }
 
-        // Only 1 rasterization per unique (kitty, scale) target size across 150 frames!
         assert_eq!(cache.rasterize_count(), 3);
     }
 
@@ -920,7 +843,6 @@ mod tests {
         let mut animator = SnappyAnimator::with_capacity(2);
         animator.sync_layout(&cfg, &layout);
 
-        // Hover directly on redapp (index 0) so redapp grows > blueapp and overlaps into blueapp's space.
         let r0 = layout.items[0].icon_bg_rect;
         let _ = animator.on_pointer_motion(
             &cfg,
@@ -951,8 +873,6 @@ mod tests {
             h,
         );
 
-        // Inside the overlap zone at the right edge of redapp's magnified icon_rect (inside blueapp's x range),
-        // redapp (#ff0000 -> BGRA [0, 0, 255, 255]) must win over blueapp!
         let r_red = animator.animated_items()[0].icon_rect;
         let sample_x = (r_red.x + r_red.w - 3.0).floor() as u32;
         let sample_y = (r_red.y + r_red.h * 0.5).floor() as u32;

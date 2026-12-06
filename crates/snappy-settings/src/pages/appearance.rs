@@ -1,354 +1,610 @@
-//! Page 3: Live Theme Preview, 10 Presets, Icons, Typography, and Custom RGBA Colors.
+//! Page 3: Live Theme Preview, 10 Presets, Inline XDG Icon Picker, Typography, and Custom RGBA Colors.
 
-use iced::border::Radius;
-use iced::widget::{button, canvas, column, container, pick_list, row, slider, space, text, text_input};
-use iced::{Alignment, Background, Border, Color as IcedColor, Element, Length, Padding};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gtk4::gdk;
+use gtk4::prelude::*;
 use snappy_core::color::Color;
 use snappy_core::config::FontWeight;
 
-use crate::app::{Message, SettingsApp};
-use crate::pages::{ColorChannel, ColorField};
+use crate::canvas::theme_preview::ThemePreviewWidget;
+use crate::controller::{AppController, ChangeScope};
+use crate::model::{ColorChannel, ColorField, NumericField};
 use crate::presets::PRESETS;
-use crate::preview::ThemePreviewCanvas;
-use crate::theme::{
-    Palette, inset_card, pick_list_menu_style, pick_list_style, preset_card_button, slider_style,
-    text_input_style, to_iced_color, tonal_pill_button,
-};
-use crate::widgets::{
-    action_row, pref_group, segmented_row, slider_row_u32, text_row,
-};
+use crate::theme::{Palette, to_gdk_rgba};
+use crate::widgets::inline_picker::InlineThemePicker;
+use crate::widgets::m3_segmented::SegmentedRow;
+use crate::widgets::m3_slider::{ColorChannelSlider, SliderRowU32};
+use crate::widgets::{action_row, pref_group, sync_entry_if_unfocused, text_row};
 
-/// Renders the Appearance & Theme settings page.
-pub fn view<'a>(app: &'a SettingsApp, p: Palette) -> Element<'a, Message> {
-    let cfg = &app.config;
+struct ColorRowWidgets {
+    field: ColorField,
+    swatch_btn: gtk4::Button,
+    swatch_area: gtk4::DrawingArea,
+    swatch_col: Rc<RefCell<(gdk::RGBA, Palette, bool)>>,
+    hex_entry: gtk4::Entry,
+    r_slider: ColorChannelSlider,
+    g_slider: ColorChannelSlider,
+    b_slider: ColorChannelSlider,
+    a_slider: ColorChannelSlider,
+}
 
-    // 1. Live Dock + Context Menu Preview
-    let preview_group = pref_group(
-        p,
+/// Builds Page 3 (`Appearance & Theme`) and returns `(root, close_drawers)` for `Escape` handling.
+pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
+    let p = ctrl.palette();
+    let (cfg, icon_themes) = ctrl.with_model(|m| (m.config.clone(), m.icon_themes.clone()));
+
+    // 1. Live Preview
+    let preview = ThemePreviewWidget::new(p, &cfg, ctrl.preview_icons(5));
+    preview.set_margin_top(12);
+    preview.set_margin_bottom(14);
+    preview.set_margin_start(18);
+    preview.set_margin_end(18);
+    let (preview_group, _) = pref_group(
         "Live Dock & Menu Preview",
         "Updates immediately as you switch presets, radii, borders, or custom RGBA colors.",
-        vec![
-            container(
-                canvas(ThemePreviewCanvas { palette: p, cfg })
-                    .width(Length::Fill)
-                    .height(Length::Fixed(152.0)),
-            )
-            .width(Length::Fill)
-            .into(),
-        ],
+        &[preview.upcast_ref()],
     );
 
-    // 2. 10 Curated Presets (2 rows × 5 columns)
-    let mut row_top = row![].spacing(8).width(Length::Fill);
-    let mut row_bottom = row![].spacing(8).width(Length::Fill);
+    // 2. 10 Presets Grid (2 rows × 5 cols)
+    let presets_grid = gtk4::Grid::new();
+    presets_grid.set_row_spacing(8);
+    presets_grid.set_column_spacing(8);
+    presets_grid.set_column_homogeneous(true);
+    presets_grid.set_hexpand(true);
+    presets_grid.set_margin_top(12);
+    presets_grid.set_margin_bottom(14);
+    presets_grid.set_margin_start(18);
+    presets_grid.set_margin_end(18);
+
+    let mut preset_buttons: Vec<(usize, gtk4::Button)> = Vec::with_capacity(PRESETS.len());
     for (idx, preset) in PRESETS.iter().enumerate() {
-        let selected = preset.matches(&cfg.theme);
         let swatch_bg = Color::parse(preset.swatch_bg)
-            .map(to_iced_color)
+            .map(to_gdk_rgba)
             .unwrap_or(p.surface_high);
         let swatch_accent = Color::parse(preset.swatch_accent)
-            .map(to_iced_color)
+            .map(to_gdk_rgba)
             .unwrap_or(p.primary);
 
-        let swatch_badge = container(
-            container(space().width(10).height(10)).style(move |_| container::Style {
-                background: Some(Background::Color(swatch_accent)),
-                border: Border {
-                    radius: Radius::from(5.0),
-                    width: 0.0,
-                    color: IcedColor::TRANSPARENT,
-                },
-                ..Default::default()
-            }),
-        )
-        .padding(7)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(swatch_bg)),
-            border: Border {
-                color: p.outline_variant,
-                width: 1.0,
-                radius: Radius::from(12.0),
-            },
-            ..Default::default()
+        let swatch_area = gtk4::DrawingArea::new();
+        swatch_area.set_content_width(26);
+        swatch_area.set_content_height(26);
+        swatch_area.set_halign(gtk4::Align::Center);
+        swatch_area.set_draw_func(move |_, cr, w, h| {
+            let wf = w as f64;
+            let hf = h as f64;
+            let r = 10.0;
+            // Background rounded square
+            cr.new_sub_path();
+            cr.arc(wf - r, r, r, -std::f64::consts::FRAC_PI_2, 0.0);
+            cr.arc(wf - r, hf - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+            cr.arc(r, hf - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+            cr.arc(r, r, r, std::f64::consts::PI, 3.0 * std::f64::consts::FRAC_PI_2);
+            cr.close_path();
+            cr.set_source_rgba(
+                f64::from(swatch_bg.red()),
+                f64::from(swatch_bg.green()),
+                f64::from(swatch_bg.blue()),
+                1.0,
+            );
+            let _ = cr.fill_preserve();
+            cr.set_line_width(1.0);
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
+            let _ = cr.stroke();
+
+            // Center accent dot
+            cr.arc(wf * 0.5, hf * 0.5, 5.2, 0.0, std::f64::consts::TAU);
+            cr.set_source_rgba(
+                f64::from(swatch_accent.red()),
+                f64::from(swatch_accent.green()),
+                f64::from(swatch_accent.blue()),
+                1.0,
+            );
+            let _ = cr.fill();
         });
 
-        let card_btn = button(
-            column![
-                swatch_badge,
-                text(preset.name)
-                    .size(11.5)
-                    .color(if selected { p.on_secondary_container } else { p.text }),
-            ]
-            .spacing(6)
-            .align_x(Alignment::Center)
-            .width(Length::Fill),
-        )
-        .width(Length::FillPortion(1))
-        .padding(Padding::from([10, 6]))
-        .on_press(Message::ApplyPreset(idx))
-        .style(move |t, s| preset_card_button(p, selected)(t, s));
+        let lbl = gtk4::Label::new(Some(preset.name));
+        lbl.set_halign(gtk4::Align::Center);
+        lbl.add_css_class("dim-label");
 
-        if idx < 5 {
-            row_top = row_top.push(card_btn);
-        } else {
-            row_bottom = row_bottom.push(card_btn);
+        let card_box = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        card_box.set_halign(gtk4::Align::Center);
+        card_box.append(&swatch_area);
+        card_box.append(&lbl);
+
+        let btn = gtk4::Button::new();
+        btn.set_child(Some(&card_box));
+        btn.add_css_class("preset-card");
+        if preset.matches(&cfg.theme) {
+            btn.add_css_class("selected");
         }
+        let c = ctrl.clone();
+        btn.connect_clicked(move |_| {
+            c.mutate_config(|m| preset.apply_to(&mut m.config.theme));
+        });
+
+        presets_grid.attach(&btn, (idx % 5) as i32, (idx / 5) as i32, 1, 1);
+        preset_buttons.push((idx, btn));
     }
 
-    let presets_group = pref_group(
-        p,
+    let (presets_group, _) = pref_group(
         "Theme Presets",
         "One-click color schemes covering both the dock bar and context menus.",
-        vec![column![row_top, row_bottom].spacing(8).width(Length::Fill).into()],
+        &[presets_grid.upcast_ref()],
     );
 
     // 3. Icons & Typography
-    let selected_theme = if cfg.icon_theme.trim().is_empty() {
-        Some("default".to_string())
-    } else {
-        Some(cfg.icon_theme.clone())
-    };
-    let theme_picker = row![
-        pick_list(
-            app.icon_themes.as_slice(),
-            selected_theme,
-            Message::SelectIconTheme,
-        )
-        .width(Length::Fixed(180.0))
-        .padding(Padding::from([7, 11]))
-        .text_size(13)
-        .style(move |t, s| pick_list_style(p)(t, s))
-        .menu_style(move |t| pick_list_menu_style(p)(t)),
-        text_input("custom theme", &cfg.icon_theme)
-            .on_input(Message::SetIconThemeCustom)
-            .padding(Padding::from([7, 11]))
-            .size(13)
-            .width(Length::Fixed(130.0))
-            .style(move |t, s| text_input_style(p, false)(t, s)),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let icon_size_row = SliderRowU32::for_field(
+        ctrl,
+        NumericField::IconSize,
+        "Icon Size",
+        "Resting app icon size in logical pixels",
+        16..=128,
+        2,
+        None,
+        true,
+        cfg.icon_size.clamp(16, 128),
+        |m, sz| m.config.icon_size = sz.clamp(16, 128),
+    );
 
-    let icons_font_group = pref_group(
+    let theme_picker = InlineThemePicker::new(
+        "Icon Theme",
+        "Search installed XDG themes or enter a custom theme name",
+        &cfg.icon_theme,
+        icon_themes,
         p,
+        {
+            let c = ctrl.clone();
+            move |selected| {
+                let trimmed = selected.trim().to_string();
+                c.mutate_config_reload_icons(|m| {
+                    m.config.icon_theme = if trimmed.eq_ignore_ascii_case("default") {
+                        String::new()
+                    } else {
+                        trimmed
+                    };
+                    m.refresh_theme_picker_list();
+                });
+            }
+        },
+    );
+
+    let (fallback_row, fallback_entry) = text_row(
+        ctrl,
+        "Fallback Icon",
+        "Icon name when no app icon matches",
+        "application-x-executable",
+        &cfg.icon_fallback,
+        220,
+        {
+            let c = ctrl.clone();
+            move |val| c.mutate_config_reload_icons(|m| m.config.icon_fallback = val)
+        },
+    );
+
+    let (font_family_row, font_family_entry) = text_row(
+        ctrl,
+        "Font Family",
+        "Font used for tooltips, menus, and Nerd Font glyphs",
+        "Sans",
+        &cfg.font_family,
+        220,
+        {
+            let c = ctrl.clone();
+            move |val| c.mutate_config(|m| m.config.font_family = val)
+        },
+    );
+
+    let font_weight_row = SegmentedRow::new(
+        ctrl,
+        "Font Weight",
+        "Weight used across tooltips and context menus",
+        &[
+            ("Light", FontWeight::Light),
+            ("Normal", FontWeight::Normal),
+            ("Medium", FontWeight::Medium),
+            ("Semi", FontWeight::SemiBold),
+            ("Bold", FontWeight::Bold),
+        ],
+        cfg.font_weight,
+        {
+            let c = ctrl.clone();
+            move |w| c.mutate_config(|m| m.config.font_weight = w)
+        },
+    );
+
+    let (icons_font_group, _) = pref_group(
         "Icons & Typography",
         "Configure icon rasterization size, XDG icon theme, and text rendering font.",
-        vec![
-            slider_row_u32(
-                p,
-                "Icon Size",
-                "Resting app icon size in logical pixels",
-                16..=128,
-                2,
-                cfg.icon_size.clamp(16, 128),
-                format!("{} px", cfg.icon_size),
-                true,
-                Message::SetIconSize,
-            ),
-            action_row(
-                p,
-                "Icon Theme",
-                "Select an installed theme or type a custom theme name",
-                theme_picker,
-            ),
-            text_row(
-                p,
-                "Fallback Icon",
-                "Icon name when no app icon matches",
-                "application-x-executable",
-                &cfg.icon_fallback,
-                false,
-                220.0,
-                Message::SetIconFallback,
-            ),
-            text_row(
-                p,
-                "Font Family",
-                "Font used for tooltips, menus, and Nerd Font glyphs",
-                "Sans",
-                &cfg.font_family,
-                false,
-                220.0,
-                Message::SetFontFamily,
-            ),
-            segmented_row(
-                p,
-                "Font Weight",
-                "Weight used across tooltips and context menus",
-                &[
-                    ("Light", FontWeight::Light),
-                    ("Normal", FontWeight::Normal),
-                    ("Medium", FontWeight::Medium),
-                    ("Semi", FontWeight::SemiBold),
-                    ("Bold", FontWeight::Bold),
-                ],
-                cfg.font_weight,
-                Message::SetFontWeight,
-            ),
+        &[
+            icon_size_row.widget().upcast_ref(),
+            theme_picker.widget().upcast_ref(),
+            fallback_row.upcast_ref(),
+            font_family_row.upcast_ref(),
+            font_weight_row.widget().upcast_ref(),
         ],
     );
 
-    // 4. Pill Geometry + Collapsible Custom RGBA Color Editor
-    let toggle_label = if app.show_custom_colors {
-        "Hide Color Table"
-    } else {
-        "Edit 14 Custom Colors"
-    };
-
-    let mut theme_rows = vec![
-        slider_row_u32(
-            p,
-            "Border Width",
-            "Dock outline stroke width",
-            0..=6,
-            1,
-            cfg.theme.border_width.min(6),
-            format!("{} px", cfg.theme.border_width),
-            true,
-            Message::SetBorderWidth,
-        ),
-        slider_row_u32(
-            p,
-            "Corner Radius",
-            "Rounded corner radius of the dock pill",
-            0..=32,
-            1,
-            cfg.theme.radius.min(32),
-            format!("{} px", cfg.theme.radius),
-            true,
-            Message::SetRadius,
-        ),
-        action_row(
-            p,
-            "Custom RGBA Colors",
-            "Click any color swatch to adjust R, G, B, Alpha sliders or paste #RRGGBBAA / rgba()",
-            button(text(toggle_label).size(12).color(p.text))
-                .padding(Padding::from([7, 14]))
-                .on_press(Message::ToggleCustomColors)
-                .style(move |t, s| tonal_pill_button(p)(t, s)),
-        ),
-    ];
-
-    if app.show_custom_colors {
-        theme_rows.push(
-            text("Dock Bar Colors")
-                .size(12)
-                .color(p.primary)
-                .into(),
-        );
-        for &field in ColorField::DOCK_FIELDS {
-            theme_rows.push(color_field_row(app, p, field));
-        }
-        theme_rows.push(
-            text("Context Menu & Tooltip Colors")
-                .size(12)
-                .color(p.primary)
-                .into(),
-        );
-        for &field in ColorField::MENU_FIELDS {
-            theme_rows.push(color_field_row(app, p, field));
-        }
-    }
-
-    let colors_group = pref_group(
-        p,
-        "Shape & Custom Palette",
-        "Fine-tune pill geometry or override individual dock and menu RGBA values.",
-        theme_rows,
+    // 4. Shape & Custom Palette (with smooth gtk4::Revealer for 14 RGBA fields)
+    let border_row = SliderRowU32::for_field(
+        ctrl,
+        NumericField::BorderWidth,
+        "Border Width",
+        "Dock outline stroke width",
+        0..=6,
+        1,
+        None,
+        true,
+        cfg.theme.border_width.min(6),
+        |m, bw| m.config.theme.border_width = bw.min(6),
     );
 
-    column![preview_group, presets_group, icons_font_group, colors_group]
-        .spacing(20)
-        .width(Length::Fill)
-        .into()
-}
+    let radius_row = SliderRowU32::for_field(
+        ctrl,
+        NumericField::Radius,
+        "Corner Radius",
+        "Rounded corner radius of the dock pill",
+        0..=32,
+        1,
+        None,
+        true,
+        cfg.theme.radius.min(32),
+        |m, r| m.config.theme.radius = r.min(32),
+    );
 
-fn color_field_row<'a>(app: &'a SettingsApp, p: Palette, field: ColorField) -> Element<'a, Message> {
-    let color = field.get(&app.config.theme);
-    let iced_col = to_iced_color(color);
-    let hex_str = app
-        .color_inputs
-        .get(&field)
-        .map(String::as_str)
-        .unwrap_or("");
-    let invalid = app.invalid_colors.contains(&field);
-    let expanded = app.expanded_color == Some(field);
+    let expanded_field: Rc<RefCell<Option<ColorField>>> = Rc::new(RefCell::new(None));
+    let show_colors = Rc::new(RefCell::new(false));
+    let color_toggle_btn = gtk4::Button::with_label("Edit 14 Custom Colors");
+    color_toggle_btn.add_css_class("tonal-pill");
+    color_toggle_btn.set_valign(gtk4::Align::Center);
+    let (custom_toggle_row, _) = action_row(
+        "Custom RGBA Colors",
+        "Click any color swatch to adjust R, G, B, Alpha sliders or paste #RRGGBBAA / rgba()",
+        &color_toggle_btn,
+    );
 
-    let swatch = button(space().width(22).height(22))
-        .padding(0)
-        .on_press(Message::ToggleColorDrawer(field))
-        .style(move |_theme, _status| button::Style {
-            background: Some(Background::Color(iced_col)),
-            border: Border {
-                color: if expanded { p.primary } else { p.outline },
-                width: if expanded { 2.0 } else { 1.0 },
-                radius: Radius::from(7.0),
-            },
-            ..Default::default()
-        });
+    let colors_drawer_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    let dock_sec_lbl = gtk4::Label::new(Some("Dock Bar Colors"));
+    dock_sec_lbl.set_xalign(0.0);
+    dock_sec_lbl.add_css_class("accent-label");
+    dock_sec_lbl.set_margin_top(10);
+    dock_sec_lbl.set_margin_bottom(4);
+    dock_sec_lbl.set_margin_start(18);
+    colors_drawer_box.append(&dock_sec_lbl);
 
-    let hex_input = text_input("#RRGGBBAA", hex_str)
-        .on_input(move |val| Message::ColorHexEdited(field, val))
-        .padding(Padding::from([6, 10]))
-        .size(12.5)
-        .width(Length::Fixed(136.0))
-        .style(move |t, s| text_input_style(p, invalid)(t, s));
+    let mut color_rows: Vec<ColorRowWidgets> = Vec::with_capacity(ColorField::ALL.len());
+    let row_map: Rc<RefCell<HashMap<ColorField, gtk4::Revealer>>> = Rc::new(RefCell::new(HashMap::new()));
+    let swatch_btn_map: Rc<RefCell<HashMap<ColorField, gtk4::Button>>> = Rc::new(RefCell::new(HashMap::new()));
 
-    let header = row![
-        column![
-            text(field.label()).size(13.5).color(p.text),
-            text(field.subtitle()).size(11.5).color(p.text_muted),
-        ]
-        .spacing(2)
-        .width(Length::Fill),
-        swatch,
-        hex_input,
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .width(Length::Fill);
+    let build_color_field = |field: ColorField| {
+        let color = field.get(&cfg.theme);
+        let swatch_col = Rc::new(RefCell::new((to_gdk_rgba(color), p, false)));
 
-    if !expanded {
-        return header.into();
+        let swatch_area = gtk4::DrawingArea::new();
+        swatch_area.set_content_width(24);
+        swatch_area.set_content_height(24);
+        {
+            let sc = Rc::clone(&swatch_col);
+            swatch_area.set_draw_func(move |_, cr, w, h| {
+                let (rgba, _, _) = *sc.borrow();
+                // Checkerboard subtle backdrop for alpha visibility
+                cr.set_source_rgba(0.25, 0.25, 0.30, 1.0);
+                cr.rectangle(0.0, 0.0, w as f64, h as f64);
+                let _ = cr.fill();
+                cr.set_source_rgba(
+                    f64::from(rgba.red()),
+                    f64::from(rgba.green()),
+                    f64::from(rgba.blue()),
+                    f64::from(rgba.alpha()),
+                );
+                cr.rectangle(0.0, 0.0, w as f64, h as f64);
+                let _ = cr.fill();
+            });
+        }
+
+        let swatch_btn = gtk4::Button::new();
+        swatch_btn.set_child(Some(&swatch_area));
+        swatch_btn.add_css_class("color-swatch-btn");
+        swatch_btn.set_valign(gtk4::Align::Center);
+        swatch_btn.set_overflow(gtk4::Overflow::Hidden);
+
+        let hex_entry = gtk4::Entry::new();
+        hex_entry.set_placeholder_text(Some("#RRGGBBAA"));
+        hex_entry.set_text(&color.to_hex_string());
+        hex_entry.set_width_request(136);
+        hex_entry.set_valign(gtk4::Align::Center);
+        hex_entry.add_css_class("text-entry");
+
+        let labels = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        labels.set_hexpand(true);
+        labels.set_valign(gtk4::Align::Center);
+        let t_lbl = gtk4::Label::new(Some(field.label()));
+        t_lbl.set_xalign(0.0);
+        t_lbl.add_css_class("row-title");
+        let s_lbl = gtk4::Label::new(Some(field.subtitle()));
+        s_lbl.set_xalign(0.0);
+        s_lbl.add_css_class("row-subtitle");
+        labels.append(&t_lbl);
+        labels.append(&s_lbl);
+
+        let header = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        header.append(&labels);
+        header.append(&swatch_btn);
+        header.append(&hex_entry);
+
+        let make_channel_cb = |channel: ColorChannel| {
+            let c = ctrl.clone();
+            move |v: u8| {
+                c.mutate_config(|m| {
+                    let mut col = field.get(&m.config.theme);
+                    match channel {
+                        ColorChannel::R => col.r = v,
+                        ColorChannel::G => col.g = v,
+                        ColorChannel::B => col.b = v,
+                        ColorChannel::A => col.a = v,
+                    }
+                    field.set(&mut m.config.theme, col);
+                });
+            }
+        };
+
+        let r_slider = ColorChannelSlider::new(
+            ctrl,
+            "Red",
+            gdk::RGBA::new(0.95, 0.38, 0.42, 1.0),
+            color.r,
+            make_channel_cb(ColorChannel::R),
+        );
+        let g_slider = ColorChannelSlider::new(
+            ctrl,
+            "Green",
+            gdk::RGBA::new(0.42, 0.85, 0.56, 1.0),
+            color.g,
+            make_channel_cb(ColorChannel::G),
+        );
+        let b_slider = ColorChannelSlider::new(
+            ctrl,
+            "Blue",
+            gdk::RGBA::new(0.42, 0.70, 0.98, 1.0),
+            color.b,
+            make_channel_cb(ColorChannel::B),
+        );
+        let a_slider = ColorChannelSlider::new(
+            ctrl,
+            "Alpha",
+            p.primary,
+            color.a,
+            make_channel_cb(ColorChannel::A),
+        );
+
+        let drawer_card = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        drawer_card.add_css_class("inset-card");
+        drawer_card.set_margin_top(10);
+        drawer_card.append(r_slider.widget());
+        drawer_card.append(g_slider.widget());
+        drawer_card.append(b_slider.widget());
+        drawer_card.append(a_slider.widget());
+
+        let drawer_rev = gtk4::Revealer::new();
+        drawer_rev.set_transition_type(gtk4::RevealerTransitionType::SlideDown);
+        drawer_rev.set_transition_duration(150);
+        drawer_rev.set_reveal_child(false);
+        drawer_rev.set_child(Some(&drawer_card));
+
+        // Swatch toggles drawer
+        {
+            let exp_ref = Rc::clone(&expanded_field);
+            let rmap = Rc::clone(&row_map);
+            let bmap = Rc::clone(&swatch_btn_map);
+            swatch_btn.connect_clicked(move |_| {
+                let mut cur = exp_ref.borrow_mut();
+                let next = if *cur == Some(field) { None } else { Some(field) };
+                *cur = next;
+                for (&f, rev) in rmap.borrow().iter() {
+                    rev.set_reveal_child(next == Some(f));
+                }
+                for (&f, btn) in bmap.borrow().iter() {
+                    if next == Some(f) {
+                        btn.add_css_class("expanded");
+                    } else {
+                        btn.remove_css_class("expanded");
+                    }
+                }
+            });
+        }
+
+        // Hex input live parser
+        {
+            let c = ctrl.clone();
+            hex_entry.connect_changed(move |e| {
+                if c.is_syncing() {
+                    return;
+                }
+                let raw = e.text().to_string();
+                match Color::parse(&raw) {
+                    Ok(parsed) => {
+                        e.remove_css_class("invalid");
+                        c.mutate_config(|m| field.set(&mut m.config.theme, parsed));
+                    }
+                    Err(_) => {
+                        e.add_css_class("invalid");
+                    }
+                }
+            });
+        }
+
+        row_map.borrow_mut().insert(field, drawer_rev.clone());
+        swatch_btn_map.borrow_mut().insert(field, swatch_btn.clone());
+
+        let outer = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        outer.set_margin_top(9);
+        outer.set_margin_bottom(9);
+        outer.set_margin_start(18);
+        outer.set_margin_end(18);
+        outer.append(&header);
+        outer.append(&drawer_rev);
+        colors_drawer_box.append(&outer);
+
+        ColorRowWidgets {
+            field,
+            swatch_btn,
+            swatch_area,
+            swatch_col,
+            hex_entry,
+            r_slider,
+            g_slider,
+            b_slider,
+            a_slider,
+        }
+    };
+
+    for &f in ColorField::DOCK_FIELDS {
+        color_rows.push(build_color_field(f));
     }
 
-    let drawer = container(
-        column![
-            channel_slider(p, "Red", color.r, field, ColorChannel::R),
-            channel_slider(p, "Green", color.g, field, ColorChannel::G),
-            channel_slider(p, "Blue", color.b, field, ColorChannel::B),
-            channel_slider(p, "Alpha", color.a, field, ColorChannel::A),
-        ]
-        .spacing(6),
-    )
-    .padding(Padding::from([10, 12]))
-    .width(Length::Fill)
-    .style(move |_| inset_card(p));
+    let menu_sec_lbl = gtk4::Label::new(Some("Context Menu & Tooltip Colors"));
+    menu_sec_lbl.set_xalign(0.0);
+    menu_sec_lbl.add_css_class("accent-label");
+    menu_sec_lbl.set_margin_top(12);
+    menu_sec_lbl.set_margin_bottom(4);
+    menu_sec_lbl.set_margin_start(18);
+    colors_drawer_box.append(&menu_sec_lbl);
 
-    column![header, drawer].spacing(10).width(Length::Fill).into()
-}
+    for &f in ColorField::MENU_FIELDS {
+        color_rows.push(build_color_field(f));
+    }
 
-fn channel_slider<'a>(
-    p: Palette,
-    label: &'a str,
-    value: u8,
-    field: ColorField,
-    channel: ColorChannel,
-) -> Element<'a, Message> {
-    row![
-        text(label).size(11.5).color(p.text_secondary).width(Length::Fixed(48.0)),
-        slider(0..=255, value, move |v| Message::ColorChannelChanged {
-            field,
-            channel,
-            value: v,
-        })
-        .step(1)
-        .width(Length::Fill)
-        .style(move |t, s| slider_style(p, true)(t, s)),
-        text(format!("{value:3}")).size(11.5).color(p.text_muted).width(Length::Fixed(32.0)),
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .into()
+    let custom_colors_revealer = gtk4::Revealer::new();
+    custom_colors_revealer.set_transition_type(gtk4::RevealerTransitionType::SlideDown);
+    custom_colors_revealer.set_transition_duration(180);
+    custom_colors_revealer.set_reveal_child(false);
+    custom_colors_revealer.set_child(Some(&colors_drawer_box));
+
+    {
+        let sc = Rc::clone(&show_colors);
+        let rev = custom_colors_revealer.clone();
+        let btn = color_toggle_btn.clone();
+        color_toggle_btn.connect_clicked(move |_| {
+            let now_open = {
+                let mut st = sc.borrow_mut();
+                *st = !*st;
+                *st
+            };
+            rev.set_reveal_child(now_open);
+            btn.set_label(if now_open {
+                "Hide Color Table"
+            } else {
+                "Edit 14 Custom Colors"
+            });
+        });
+    }
+
+    let (colors_group, _) = pref_group(
+        "Shape & Custom Palette",
+        "Fine-tune pill geometry or override individual dock and menu RGBA values.",
+        &[
+            border_row.widget().upcast_ref(),
+            radius_row.widget().upcast_ref(),
+            custom_toggle_row.upcast_ref(),
+            custom_colors_revealer.upcast_ref(),
+        ],
+    );
+
+    let root = gtk4::Box::new(gtk4::Orientation::Vertical, 20);
+    root.set_hexpand(true);
+    root.append(&preview_group);
+    root.append(&presets_group);
+    root.append(&icons_font_group);
+    root.append(&colors_group);
+
+    // Sync listener
+    let tp_sync = theme_picker.clone();
+    let sync_scope = ChangeScope::CONFIG
+        .union(ChangeScope::PINNED)
+        .union(ChangeScope::ICONS)
+        .union(ChangeScope::THEME_MODE);
+
+    let expanded_sync = Rc::clone(&expanded_field);
+    ctrl.connect_changed(move |c, scope| {
+        if !scope.intersects(sync_scope) {
+            return;
+        }
+        let pal = c.palette();
+        let (cfg, themes) = c.with_model(|m| (m.config.clone(), m.icon_themes.clone()));
+
+        preview.sync(pal, &cfg, c.preview_icons(5));
+
+        if !scope.intersects(ChangeScope::CONFIG.union(ChangeScope::THEME_MODE)) {
+            return;
+        }
+
+        for &(idx, ref btn) in &preset_buttons {
+            if let Some(pr) = PRESETS.get(idx) {
+                if pr.matches(&cfg.theme) {
+                    btn.add_css_class("selected");
+                } else {
+                    btn.remove_css_class("selected");
+                }
+            }
+        }
+
+        icon_size_row.sync(c, cfg.icon_size.clamp(16, 128), &NumericField::IconSize.format_input(&cfg), true, pal);
+        tp_sync.sync(&cfg.icon_theme, &themes, pal);
+        sync_entry_if_unfocused(c, &fallback_entry, &cfg.icon_fallback);
+        sync_entry_if_unfocused(c, &font_family_entry, &cfg.font_family);
+        font_weight_row.set_selected(c, cfg.font_weight);
+
+        border_row.sync(c, cfg.theme.border_width.min(6), &NumericField::BorderWidth.format_input(&cfg), true, pal);
+        radius_row.sync(c, cfg.theme.radius.min(32), &NumericField::Radius.format_input(&cfg), true, pal);
+
+        let exp = *expanded_sync.borrow();
+        for cw in &color_rows {
+            let col = cw.field.get(&cfg.theme);
+            *cw.swatch_col.borrow_mut() = (to_gdk_rgba(col), pal, exp == Some(cw.field));
+            cw.swatch_area.queue_draw();
+            if exp == Some(cw.field) {
+                cw.swatch_btn.add_css_class("expanded");
+            } else {
+                cw.swatch_btn.remove_css_class("expanded");
+            }
+            if !cw.hex_entry.has_focus() {
+                let hex = col.to_hex_string();
+                c.with_syncing(|| {
+                    cw.hex_entry.remove_css_class("invalid");
+                    if cw.hex_entry.text().as_str() != hex {
+                        cw.hex_entry.set_text(&hex);
+                    }
+                });
+            }
+            cw.r_slider.sync(col.r, pal, Some(gdk::RGBA::new(0.95, 0.38, 0.42, 1.0)));
+            cw.g_slider.sync(col.g, pal, Some(gdk::RGBA::new(0.42, 0.85, 0.56, 1.0)));
+            cw.b_slider.sync(col.b, pal, Some(gdk::RGBA::new(0.42, 0.70, 0.98, 1.0)));
+            cw.a_slider.sync(col.a, pal, Some(pal.primary));
+        }
+    });
+
+    // Escape key helper closes open theme picker or expanded color drawer cleanly
+    let tp_esc = theme_picker;
+    let exp_esc = Rc::clone(&expanded_field);
+    let close_drawers: Box<dyn Fn() -> bool> = Box::new(move || {
+        if tp_esc.is_open() {
+            tp_esc.close();
+            return true;
+        }
+        let had_color = exp_esc.borrow_mut().take().is_some();
+        if had_color {
+            for r in row_map.borrow().values() {
+                r.set_reveal_child(false);
+            }
+            for b in swatch_btn_map.borrow().values() {
+                b.remove_css_class("expanded");
+            }
+            return true;
+        }
+        false
+    });
+
+    (root, close_drawers)
 }

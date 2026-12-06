@@ -1,6 +1,6 @@
 //! Detached application launcher and `.desktop` command resolver.
 
-use std::ffi::{CString, OsStr};
+use std::ffi::{CString, OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -208,18 +208,44 @@ pub fn strip_field_codes(exec: &str) -> String {
     out.trim().to_string()
 }
 
+fn filter_env_entries(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<CString> {
+    let mut env_cstrs = Vec::new();
+    for (key, val) in vars {
+        let key_bytes = key.as_bytes();
+        if key_bytes.is_empty()
+            || key_bytes == b"HL_INITIAL_WORKSPACE_TOKEN"
+            || key_bytes == b"XDG_ACTIVATION_TOKEN"
+            || key_bytes.contains(&b'=')
+            || key_bytes.contains(&0)
+            || val.as_bytes().contains(&0)
+        {
+            continue;
+        }
+        let val_bytes = val.as_bytes();
+        let mut entry = Vec::with_capacity(key_bytes.len() + 1 + val_bytes.len());
+        entry.extend_from_slice(key_bytes);
+        entry.push(b'=');
+        entry.extend_from_slice(val_bytes);
+        if let Ok(cstr) = CString::new(entry) {
+            env_cstrs.push(cstr);
+        }
+    }
+    env_cstrs
+}
+
 /// Spawns `cmd` via `/bin/sh -c` in a fully detached daemonized grandchild process.
 ///
 /// Uses a POSIX double-fork (`setsid()` + second `fork()`) and synchronously reaps the
 /// intermediate child so no zombie processes remain, while clearing Hyprland/XDG activation
-/// workspace tokens and redirecting stdio to `/dev/null`.
+/// workspace tokens in the parent-built `envp` before `fork()` and redirecting stdio to `/dev/null`.
 pub fn spawn_detached(cmd: &str) -> Result<(), WmError> {
     let trimmed = cmd.trim();
     if trimmed.is_empty() {
         return Err(WmError::LaunchFailed("empty command".to_string()));
     }
 
-    // Prepare all CStrings before fork() so the child performs zero heap allocations.
+    // Prepare all CStrings, argv, and filtered envp BEFORE fork() so neither child
+    // nor grandchild performs any heap allocations, locks, or non-async-signal-safe calls.
     let sh_path = CString::new("/bin/sh")
         .map_err(|e| WmError::LaunchFailed(format!("invalid shell path: {e}")))?;
     let arg0 = CString::new("sh")
@@ -230,19 +256,23 @@ pub fn spawn_detached(cmd: &str) -> Result<(), WmError> {
         .map_err(|e| WmError::LaunchFailed(format!("command contains NUL byte: {e}")))?;
     let dev_null = CString::new("/dev/null")
         .map_err(|e| WmError::LaunchFailed(format!("invalid /dev/null path: {e}")))?;
-    let tok_hl = CString::new("HL_INITIAL_WORKSPACE_TOKEN")
-        .map_err(|e| WmError::LaunchFailed(format!("invalid env key: {e}")))?;
-    let tok_xdg = CString::new("XDG_ACTIVATION_TOKEN")
-        .map_err(|e| WmError::LaunchFailed(format!("invalid env key: {e}")))?;
     let home_cstr = std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .and_then(|v| CString::new(v.as_os_str().as_bytes()).ok());
 
     let argv = [arg0.as_ptr(), arg1.as_ptr(), arg2.as_ptr(), std::ptr::null()];
 
-    // SAFETY: All CStrings and argv pointers are initialized before fork() and live across
-    // both fork() calls and the parent's waitpid(). The child only invokes async-signal-safe
-    // POSIX primitives before execv/_exit.
+    let env_cstrs = filter_env_entries(std::env::vars_os());
+    let mut env_ptrs: Vec<*const libc::c_char> =
+        Vec::with_capacity(env_cstrs.len() + 1);
+    for entry in &env_cstrs {
+        env_ptrs.push(entry.as_ptr());
+    }
+    env_ptrs.push(std::ptr::null());
+
+    // SAFETY: All CStrings, argv, and env_ptrs are initialized before fork() and stay alive
+    // until after waitpid(). Between fork() and execve()/_exit(), only async-signal-safe POSIX
+    // primitives are invoked (never unsetenv, malloc, tracing, or std::env).
     let pid = unsafe { libc::fork() };
     if pid < 0 {
         return Err(WmError::Io(io::Error::last_os_error()));
@@ -262,9 +292,6 @@ pub fn spawn_detached(cmd: &str) -> Result<(), WmError> {
                 libc::_exit(0);
             }
 
-            libc::unsetenv(tok_hl.as_ptr());
-            libc::unsetenv(tok_xdg.as_ptr());
-
             if let Some(ref home) = home_cstr {
                 let _ = libc::chdir(home.as_ptr());
             }
@@ -280,7 +307,12 @@ pub fn spawn_detached(cmd: &str) -> Result<(), WmError> {
             }
 
             libc::signal(libc::SIGCHLD, libc::SIG_DFL);
-            libc::execv(sh_path.as_ptr(), argv.as_ptr());
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            libc::signal(libc::SIGHUP, libc::SIG_DFL);
+
+            libc::execve(sh_path.as_ptr(), argv.as_ptr(), env_ptrs.as_ptr());
             libc::_exit(127);
         }
     }
@@ -300,6 +332,9 @@ pub fn spawn_detached(cmd: &str) -> Result<(), WmError> {
         }
         break;
     }
+
+    drop(env_ptrs);
+    drop(env_cstrs);
 
     if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) != 0 {
         return Err(WmError::LaunchFailed(format!(
@@ -551,5 +586,29 @@ Exec=wrong
             std::thread::sleep(Duration::from_millis(20));
         }
         panic!("launch_class_in_dirs did not spawn Exec= within 2s");
+    }
+
+    #[test]
+    fn filter_env_entries_strips_activation_tokens_and_invalid_entries() {
+        let vars = vec![
+            (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
+            (
+                OsString::from("HL_INITIAL_WORKSPACE_TOKEN"),
+                OsString::from("secret-hl"),
+            ),
+            (
+                OsString::from("XDG_ACTIVATION_TOKEN"),
+                OsString::from("secret-xdg"),
+            ),
+            (OsString::from("HOME"), OsString::from("/home/tester")),
+            (OsString::from("BAD\0KEY"), OsString::from("val")),
+            (OsString::from("GOOD_KEY"), OsString::from("bad\0val")),
+        ];
+        let filtered = filter_env_entries(vars.into_iter());
+        let strings: Vec<String> = filtered
+            .into_iter()
+            .map(|c| c.into_string().unwrap())
+            .collect();
+        assert_eq!(strings, vec!["PATH=/usr/bin:/bin", "HOME=/home/tester"]);
     }
 }

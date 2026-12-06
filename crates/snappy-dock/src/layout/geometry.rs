@@ -1,8 +1,4 @@
-//! Pure static dock layout and hit-testing.
-//!
-//! Computes surface dimensions, background pill geometry, per-item icon rects,
-//! and running-instance dot marks matching the behavioral geometry of
-//! `Theme.qml`, `Dock.qml`, `DockItem.qml`, and `DotIndicator.qml`.
+//! Surface-local dock geometry, item cells, dot indicators, and hit-testing.
 
 use snappy_core::config::{Alignment, DockConfig, DockMode, LauncherPos, Position};
 use snappy_core::math::{CurveParams, snappy_headroom, snappy_main_overflow};
@@ -321,20 +317,31 @@ impl DockLayout {
         }
     }
 
-    /// Surface-local `EDGE_TRIGGER_SIZE`-thick hotspot strip along the anchored screen edge.
+    /// Surface-local `EDGE_TRIGGER_SIZE`-thick hotspot strip along the anchored screen edge,
+    /// bounded along the main axis to `self.pill_rect` so Snappy `main_overflow` wings stay click-through.
     pub fn edge_hotspot_rect(&self, position: Position) -> Rect {
         let sw = self.surface_width as i32;
         let sh = self.surface_height as i32;
         match position {
             Position::Bottom => {
                 let h = EDGE_TRIGGER_SIZE.min(sh);
-                Rect::new(0, (sh - h).max(0), sw, h)
+                Rect::new(self.pill_rect.x, (sh - h).max(0), self.pill_rect.width, h)
             }
-            Position::Top => Rect::new(0, 0, sw, EDGE_TRIGGER_SIZE.min(sh)),
-            Position::Left => Rect::new(0, 0, EDGE_TRIGGER_SIZE.min(sw), sh),
+            Position::Top => Rect::new(
+                self.pill_rect.x,
+                0,
+                self.pill_rect.width,
+                EDGE_TRIGGER_SIZE.min(sh),
+            ),
+            Position::Left => Rect::new(
+                0,
+                self.pill_rect.y,
+                EDGE_TRIGGER_SIZE.min(sw),
+                self.pill_rect.height,
+            ),
             Position::Right => {
                 let w = EDGE_TRIGGER_SIZE.min(sw);
-                Rect::new((sw - w).max(0), 0, w, sh)
+                Rect::new((sw - w).max(0), self.pill_rect.y, w, self.pill_rect.height)
             }
         }
     }
@@ -364,69 +371,6 @@ impl DockLayout {
         }
 
         None
-    }
-}
-
-/// Computes the resting dock pill bounding box in compositor global logical coordinates
-/// for the given monitor `mon_rect` (without AutoHide slide displacement or hover headroom).
-pub fn compute_global_dock_rect(cfg: &DockConfig, layout: &DockLayout, mon_rect: Rect) -> Rect {
-    let margin_left = i32::try_from(cfg.margins.left).unwrap_or(i32::MAX);
-    let margin_right = i32::try_from(cfg.margins.right).unwrap_or(i32::MAX);
-    let margin_top = i32::try_from(cfg.margins.top).unwrap_or(i32::MAX);
-    let margin_bottom = i32::try_from(cfg.margins.bottom).unwrap_or(i32::MAX);
-
-    if cfg.position.is_vertical() {
-        let pill_w = layout.pill_rect.width;
-        let pill_x = match cfg.position {
-            Position::Left => mon_rect.x + margin_left,
-            Position::Right => mon_rect.x + mon_rect.width - margin_right - pill_w,
-            _ => unreachable!(),
-        };
-        let (pill_y, pill_h) = if cfg.full_width {
-            (
-                mon_rect.y + margin_top,
-                (mon_rect.height - margin_top - margin_bottom).max(1),
-            )
-        } else {
-            let h = layout.pill_rect.height;
-            let y = match cfg.alignment {
-                Alignment::Start => mon_rect.y + margin_top + layout.pill_rect.y,
-                Alignment::End => {
-                    mon_rect.y + mon_rect.height
-                        - margin_bottom
-                        - (layout.surface_height as i32 - layout.pill_rect.y)
-                }
-                Alignment::Center => mon_rect.y + (mon_rect.height - h) / 2,
-            };
-            (y, h)
-        };
-        Rect::new(pill_x, pill_y, pill_w, pill_h)
-    } else {
-        let pill_h = layout.pill_rect.height;
-        let pill_y = match cfg.position {
-            Position::Top => mon_rect.y + margin_top,
-            Position::Bottom => mon_rect.y + mon_rect.height - margin_bottom - pill_h,
-            _ => unreachable!(),
-        };
-        let (pill_x, pill_w) = if cfg.full_width {
-            (
-                mon_rect.x + margin_left,
-                (mon_rect.width - margin_left - margin_right).max(1),
-            )
-        } else {
-            let w = layout.pill_rect.width;
-            let x = match cfg.alignment {
-                Alignment::Start => mon_rect.x + margin_left + layout.pill_rect.x,
-                Alignment::End => {
-                    mon_rect.x + mon_rect.width
-                        - margin_right
-                        - (layout.surface_width as i32 - layout.pill_rect.x)
-                }
-                Alignment::Center => mon_rect.x + (mon_rect.width - w) / 2,
-            };
-            (x, w)
-        };
-        Rect::new(pill_x, pill_y, pill_w, pill_h)
     }
 }
 
@@ -600,11 +544,11 @@ fn compute_dots(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod test_helpers {
     use super::*;
     use snappy_core::state::WindowInfo;
 
-    fn make_window(id: &str, class_name: &str, active: bool) -> WindowInfo {
+    pub fn make_window(id: &str, class_name: &str, active: bool) -> WindowInfo {
         WindowInfo {
             id: id.to_string(),
             class_name: class_name.to_string(),
@@ -624,7 +568,7 @@ mod tests {
         }
     }
 
-    fn make_app(class_name: &str, instance_count: usize, is_active: bool) -> DockItem {
+    pub fn make_app(class_name: &str, instance_count: usize, is_active: bool) -> DockItem {
         let instances = (0..instance_count)
             .map(|i| make_window(&format!("0x{i}"), class_name, is_active && i == 0))
             .collect();
@@ -638,6 +582,12 @@ mod tests {
             instances,
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_helpers::make_app;
+    use super::*;
 
     #[test]
     fn build_display_items_respects_launcher_pos() {
@@ -679,7 +629,6 @@ mod tests {
         assert_eq!(layout.surface_width, 1);
         assert_eq!(layout.surface_height, 1);
         assert_eq!(layout.pill_rect, Rect::new(0, 0, 0, 0));
-        // item_extent = 48 + 10 = 58; cell_h = 58 + 4 + 4 = 66; + 12 = 78
         assert_eq!(layout.cross_axis_thickness, 78);
         assert!(layout.items.is_empty());
 
@@ -705,7 +654,6 @@ mod tests {
             DisplayItem::App(make_app("kitty", 1, true)),
         ];
         let bottom = DockLayout::compute(&cfg, items.clone(), None);
-        // cell_w = 58, cell_h = 66; n=2 -> content_w = 58*2 + 2 = 118, base_w = 130, base_h = 78
         assert_eq!(bottom.surface_width, 130);
         assert_eq!(bottom.surface_height, 78);
         assert_eq!(bottom.pill_rect, Rect::new(0, 0, 130, 78));
@@ -722,17 +670,13 @@ mod tests {
         let d = &bottom.items[1].dots[0];
         assert!(d.is_active);
         assert!(!d.is_overflow);
-        // Active dot width 14 centered in 58 at x=66 -> 66 + (58 - 14)/2 = 88
-        // y = 6 + 58 + 3 = 67
         assert_eq!(d.rect, FRect::new(88.0, 67.0, 14.0, 4.0));
 
         cfg.position = Position::Top;
         let top = DockLayout::compute(&cfg, items, None);
         assert_eq!(top.items[1].cell_rect, Rect::new(66, 6, 58, 66));
-        // icon_bg pushed down by DOT_SIZE + INDICATOR_GAP = 8 -> y = 14
         assert_eq!(top.items[1].icon_bg_rect, Rect::new(66, 14, 58, 58));
         assert_eq!(top.items[1].icon_rect, Rect::new(71, 19, 48, 48));
-        // Dot row above icon_bg: y = 14 - 3 - 4 = 7
         assert_eq!(top.items[1].dots[0].rect, FRect::new(88.0, 7.0, 14.0, 4.0));
     }
 
@@ -751,8 +695,6 @@ mod tests {
 
         cfg.position = Position::Left;
         let left = DockLayout::compute(&cfg, items.clone(), None);
-        // cell_w = 58 + 8 = 66, cell_h = 58
-        // content_h = 58*2 + 4 = 120, base_w = 78, base_h = 132
         assert_eq!(left.surface_width, 78);
         assert_eq!(left.surface_height, 132);
         assert_eq!(left.cross_axis_thickness, 78);
@@ -760,15 +702,12 @@ mod tests {
         assert_eq!(left.items[1].icon_bg_rect, Rect::new(14, 68, 58, 58));
         assert_eq!(left.items[1].icon_rect, Rect::new(19, 73, 48, 48));
         assert_eq!(left.items[1].dots.len(), 2);
-        // Vertical stack: 2 inactive dots (4x4 each) + spacing 2 = total_h 10, centered in 58 at y=68 -> 68 + 24 = 92
-        // band_x = 14 - 4 - 4 = 6
         assert_eq!(left.items[1].dots[0].rect, FRect::new(6.0, 92.0, 4.0, 4.0));
         assert_eq!(left.items[1].dots[1].rect, FRect::new(6.0, 98.0, 4.0, 4.0));
 
         cfg.position = Position::Right;
         let right = DockLayout::compute(&cfg, items, None);
         assert_eq!(right.items[1].icon_bg_rect, Rect::new(6, 68, 58, 58));
-        // band_x = 6 + 58 + 4 = 68
         assert_eq!(right.items[1].dots[0].rect, FRect::new(68.0, 92.0, 4.0, 4.0));
         assert_eq!(right.items[1].dots[1].rect, FRect::new(68.0, 98.0, 4.0, 4.0));
     }
@@ -815,7 +754,6 @@ mod tests {
     fn full_width_alignments_horizontal_and_vertical() {
         let items = vec![DisplayItem::Launcher, DisplayItem::App(make_app("kitty", 1, false))];
 
-        // Horizontal Start / Center / End
         let mut cfg = DockConfig {
             full_width: true,
             ..DockConfig::default()
@@ -827,20 +765,16 @@ mod tests {
         let h_start = DockLayout::compute(&cfg, items.clone(), Some((1000, 78)));
         assert_eq!(h_start.surface_width, 1000);
         assert_eq!(h_start.pill_rect, Rect::new(0, 0, 1000, 78));
-        // 10 + 6 + 16 = 32
         assert_eq!(h_start.items[0].cell_rect.x, 32);
 
         cfg.alignment = Alignment::Center;
         let h_center = DockLayout::compute(&cfg, items.clone(), Some((1000, 78)));
-        // content_w = 58*2 + 2 = 118 -> (1000 - 118) / 2 = 441
         assert_eq!(h_center.items[0].cell_rect.x, 441);
 
         cfg.alignment = Alignment::End;
         let h_end = DockLayout::compute(&cfg, items.clone(), Some((1000, 78)));
-        // 1000 - 118 - 12 - 6 - 16 = 848
         assert_eq!(h_end.items[0].cell_rect.x, 848);
 
-        // Vertical Start / End
         cfg.position = Position::Left;
         cfg.margins.top = 8;
         cfg.margins.bottom = 14;
@@ -849,12 +783,10 @@ mod tests {
         let v_start = DockLayout::compute(&cfg, items.clone(), Some((78, 800)));
         assert_eq!(v_start.surface_height, 800);
         assert_eq!(v_start.pill_rect, Rect::new(0, 0, 78, 800));
-        // 8 + 6 + 16 = 30
         assert_eq!(v_start.items[0].cell_rect.y, 30);
 
         cfg.alignment = Alignment::End;
         let v_end = DockLayout::compute(&cfg, items, Some((78, 800)));
-        // content_h = 58*2 + 2 = 118 -> 800 - 118 - 14 - 6 - 16 = 646
         assert_eq!(v_end.items[0].cell_rect.y, 646);
     }
 
@@ -868,7 +800,6 @@ mod tests {
         cfg.margins.right = 100;
         let items = vec![DisplayItem::Launcher];
         let layout = DockLayout::compute(&cfg, items, Some((40, 78)));
-        // surface_width expands to at least base_w (70), content_w = 58, max_x = 12
         assert_eq!(layout.surface_width, 70);
         assert!(layout.items[0].cell_rect.x >= 0);
         assert!(layout.items[0].cell_rect.x + layout.items[0].cell_rect.width <= 70);
@@ -882,7 +813,6 @@ mod tests {
             DisplayItem::App(make_app("kitty", 1, true)),
         ];
         let layout = DockLayout::compute(&cfg, items, None);
-        // Item 0: [6..64, 6..72], gap: [64..66], Item 1: [66..124, 6..72]
         assert_eq!(
             layout.hit_test(6.0, 6.0),
             Some(HitResult {
@@ -933,7 +863,6 @@ mod tests {
         let bottom = DockLayout::compute(&cfg, items.clone(), None);
         assert!(bottom.headroom > 0);
         assert!(bottom.main_overflow > 0);
-        // Resting cross_axis_thickness excludes headroom!
         assert_eq!(bottom.cross_axis_thickness, 78);
         assert_eq!(bottom.surface_height, 78 + bottom.headroom as u32);
         assert_eq!(bottom.pill_rect.y, bottom.headroom);
@@ -965,7 +894,6 @@ mod tests {
         assert_eq!(right.pill_rect.x, right.headroom);
         assert_eq!(right.surface_width, 78 + right.headroom as u32);
 
-        // FullWidth omits main_overflow and stretches pill across configured width
         cfg.position = Position::Bottom;
         cfg.full_width = true;
         let fw = DockLayout::compute(&cfg, items, Some((1920, 78 + bottom.headroom as u32)));
@@ -1006,134 +934,76 @@ mod tests {
             (bottom.cross_axis_thickness as i32 + bottom.headroom + 12) as u32
         );
         assert_eq!(bottom.pill_rect.y, bottom.headroom);
+        assert!(bottom.pill_rect.x > 0);
+        let bottom_hotspot = bottom.edge_hotspot_rect(Position::Bottom);
         assert_eq!(
-            bottom.edge_hotspot_rect(Position::Bottom),
+            bottom_hotspot,
             Rect::new(
-                0,
+                bottom.pill_rect.x,
                 bottom.surface_height as i32 - EDGE_TRIGGER_SIZE,
-                bottom.surface_width as i32,
+                bottom.pill_rect.width,
                 EDGE_TRIGGER_SIZE,
             )
         );
+        assert!(bottom_hotspot.width < bottom.surface_width as i32);
 
         cfg.position = Position::Top;
         let top = DockLayout::compute(&cfg, items.clone(), None);
         assert_eq!(top.edge_padding, 6);
         assert_eq!(top.pill_rect.y, 6);
+        assert!(top.pill_rect.x > 0);
+        let top_hotspot = top.edge_hotspot_rect(Position::Top);
         assert_eq!(
-            top.edge_hotspot_rect(Position::Top),
-            Rect::new(0, 0, top.surface_width as i32, EDGE_TRIGGER_SIZE)
+            top_hotspot,
+            Rect::new(
+                top.pill_rect.x,
+                0,
+                top.pill_rect.width,
+                EDGE_TRIGGER_SIZE,
+            )
         );
+        assert!(top_hotspot.width < top.surface_width as i32);
 
         cfg.position = Position::Left;
         let left = DockLayout::compute(&cfg, items.clone(), None);
         assert_eq!(left.edge_padding, 8);
         assert_eq!(left.pill_rect.x, 8);
+        assert!(left.pill_rect.y > 0);
+        let left_hotspot = left.edge_hotspot_rect(Position::Left);
         assert_eq!(
-            left.edge_hotspot_rect(Position::Left),
-            Rect::new(0, 0, EDGE_TRIGGER_SIZE, left.surface_height as i32)
-        );
-
-        cfg.position = Position::Right;
-        let right = DockLayout::compute(&cfg, items, None);
-        assert_eq!(right.edge_padding, 14);
-        assert_eq!(right.pill_rect.x, right.headroom);
-        assert_eq!(
-            right.edge_hotspot_rect(Position::Right),
+            left_hotspot,
             Rect::new(
-                right.surface_width as i32 - EDGE_TRIGGER_SIZE,
                 0,
+                left.pill_rect.y,
                 EDGE_TRIGGER_SIZE,
-                right.surface_height as i32,
+                left.pill_rect.height,
             )
         );
-    }
-
-    #[test]
-    fn compute_global_dock_rect_matches_edges_alignments_and_fractional_monitor() {
-        use snappy_core::config::{AutoHideMode, Margins};
-        use snappy_core::state::MonitorInfo;
-
-        let items = vec![
-            DisplayItem::Launcher,
-            DisplayItem::App(make_app("kitty", 1, true)),
-            DisplayItem::App(make_app("firefox", 1, false)),
-        ];
-        let mut cfg = DockConfig {
-            mode: DockMode::Snappy,
-            autohide_mode: AutoHideMode::Dodge,
-            icon_size: 40,
-            magnification: 0.4,
-            margins: Margins {
-                top: 4,
-                bottom: 8,
-                left: 10,
-                right: 12,
-            },
-            ..DockConfig::default()
-        };
-
-        // 1920x1200 @ 1.2x => logical 1600x1000
-        let mon = MonitorInfo {
-            id: 0,
-            name: "eDP-1".to_string(),
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1200,
-            scale: 1.2,
-            transform: 0,
-            active_workspace_id: 1,
-            focused: true,
-        }
-        .logical_rect();
-        assert_eq!(mon, Rect::new(0, 0, 1600, 1000));
-
-        cfg.position = Position::Bottom;
-        cfg.alignment = Alignment::Center;
-        let layout = DockLayout::compute(&cfg, items.clone(), None);
-        let global_bottom = compute_global_dock_rect(&cfg, &layout, mon);
-        assert_eq!(global_bottom.height, layout.pill_rect.height);
-        assert_eq!(global_bottom.y, 1000 - 8 - layout.pill_rect.height);
-        assert_eq!(global_bottom.x, (1600 - layout.pill_rect.width) / 2);
-
-        // Typical Hyprland tiled window on this 1600x1000 display overlaps the dock!
-        let tiled = Rect::new(6, 40, 1588, 954);
-        assert!(tiled.intersects(&global_bottom));
-        // A top-half tiled window does not overlap.
-        assert!(!Rect::new(6, 40, 1588, 450).intersects(&global_bottom));
-
-        // Start & End alignments + Top/Left/Right edges
-        cfg.alignment = Alignment::Start;
-        let start_rect = compute_global_dock_rect(&cfg, &layout, mon);
-        assert_eq!(start_rect.x, 10 + layout.pill_rect.x);
-
-        cfg.alignment = Alignment::End;
-        let end_rect = compute_global_dock_rect(&cfg, &layout, mon);
-        assert_eq!(
-            end_rect.x + end_rect.width + (layout.surface_width as i32 - layout.pill_rect.x - layout.pill_rect.width),
-            1600 - 12
-        );
-
-        cfg.full_width = true;
-        cfg.position = Position::Top;
-        let fw_top = DockLayout::compute(&cfg, items.clone(), Some((1578, 80)));
-        assert_eq!(
-            compute_global_dock_rect(&cfg, &fw_top, mon),
-            Rect::new(10, 4, 1578, fw_top.pill_rect.height)
-        );
-
-        cfg.full_width = false;
-        cfg.alignment = Alignment::Center;
-        cfg.position = Position::Left;
-        let left = DockLayout::compute(&cfg, items.clone(), None);
-        let global_left = compute_global_dock_rect(&cfg, &left, mon);
-        assert_eq!(global_left.x, 10);
-        assert_eq!(global_left.y, (1000 - left.pill_rect.height) / 2);
+        assert!(left_hotspot.height < left.surface_height as i32);
 
         cfg.position = Position::Right;
-        let right = DockLayout::compute(&cfg, items, None);
-        let global_right = compute_global_dock_rect(&cfg, &right, mon);
-        assert_eq!(global_right.x, 1600 - 12 - right.pill_rect.width);
+        let right = DockLayout::compute(&cfg, items.clone(), None);
+        assert_eq!(right.edge_padding, 14);
+        assert_eq!(right.pill_rect.x, right.headroom);
+        assert!(right.pill_rect.y > 0);
+        let right_hotspot = right.edge_hotspot_rect(Position::Right);
+        assert_eq!(
+            right_hotspot,
+            Rect::new(
+                right.surface_width as i32 - EDGE_TRIGGER_SIZE,
+                right.pill_rect.y,
+                EDGE_TRIGGER_SIZE,
+                right.pill_rect.height,
+            )
+        );
+        assert!(right_hotspot.height < right.surface_height as i32);
+
+        cfg.position = Position::Bottom;
+        cfg.full_width = true;
+        let fw = DockLayout::compute(&cfg, items, Some((1920, 100)));
+        assert_eq!(
+            fw.edge_hotspot_rect(Position::Bottom),
+            Rect::new(0, fw.surface_height as i32 - EDGE_TRIGGER_SIZE, 1920, EDGE_TRIGGER_SIZE)
+        );
     }
 }

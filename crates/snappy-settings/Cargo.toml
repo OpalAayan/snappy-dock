@@ -9,8 +9,10 @@ name = "snappy-settings"
 path = "src/main.rs"
 
 [dependencies]
-iced = { workspace = true }
+async-channel = "2.5"
+gtk4 = { version = "0.10", features = ["v4_14"] }
 snappy-core = { workspace = true }
 snappy-icons = { workspace = true }
+tiny-skia = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

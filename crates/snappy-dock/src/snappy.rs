@@ -1,4 +1,4 @@
-//! Zero-allocation Snappy magnification state, VSync springs, `ContractDelay`,
+//! Zero-allocation Snappy magnification state, VSync springs,
 //! pre-ghosting pointer guard, dynamic input mask calculation, and z-order hit-testing.
 
 use snappy_core::config::{DockConfig, DockMode, Position};
@@ -30,8 +30,6 @@ pub struct AnimatedItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PointerAction {
     pub needs_redraw: bool,
-    pub schedule_contract_ms: Option<u32>,
-    pub cancel_contract: bool,
     pub schedule_hide_ms: Option<u32>,
     pub cancel_hide: bool,
 }
@@ -41,8 +39,6 @@ impl PointerAction {
     pub fn merge(self, reaction: crate::autohide::AutoHideReaction) -> Self {
         Self {
             needs_redraw: self.needs_redraw || reaction.needs_redraw,
-            schedule_contract_ms: self.schedule_contract_ms,
-            cancel_contract: self.cancel_contract,
             schedule_hide_ms: reaction.schedule_hide_ms.or(self.schedule_hide_ms),
             cancel_hide: self.cancel_hide || reaction.cancel_hide,
         }
@@ -62,8 +58,7 @@ pub struct SnappyAnimator {
     input_rect: Rect,
     pointer_active: bool,
     pointer_axis: Option<f64>,
-    contract_pending: bool,
-    frozen_item: Option<(usize, f64)>,
+    menu_locked: bool,
 }
 
 impl Default for SnappyAnimator {
@@ -91,8 +86,7 @@ impl SnappyAnimator {
             input_rect: Rect::new(0, 0, 0, 0),
             pointer_active: false,
             pointer_axis: None,
-            contract_pending: false,
-            frozen_item: None,
+            menu_locked: false,
         }
     }
 
@@ -125,8 +119,7 @@ impl SnappyAnimator {
         if cfg.mode != DockMode::Snappy || cfg.magnification <= 0.0 || n == 0 {
             self.pointer_active = false;
             self.pointer_axis = None;
-            self.contract_pending = false;
-            self.frozen_item = None;
+            self.menu_locked = false;
             for s in &mut self.scale_springs {
                 s.set_value(1.0);
             }
@@ -134,10 +127,6 @@ impl SnappyAnimator {
                 s.set_value(0.0);
             }
             self.growth_spring.set_value(0.0);
-        } else if let Some((idx, _)) = self.frozen_item
-            && idx >= n
-        {
-            self.frozen_item = None;
         }
 
         let _ = self.step(cfg, layout, 0.0);
@@ -147,8 +136,7 @@ impl SnappyAnimator {
     pub fn reset(&mut self, cfg: &DockConfig, layout: &DockLayout) {
         self.pointer_active = false;
         self.pointer_axis = None;
-        self.contract_pending = false;
-        self.frozen_item = None;
+        self.menu_locked = false;
         self.growth_spring.set_value(0.0);
         for s in &mut self.scale_springs {
             s.set_value(1.0);
@@ -160,8 +148,8 @@ impl SnappyAnimator {
         self.input_rect = layout.pill_rect;
     }
 
-    /// Freezes Snappy magnification while a context menu is open for `item_index`,
-    /// holding the clicked item at `>= 1.15` (clamped by max scale) per `DockItem.qml`.
+    /// Locks Snappy magnification off and contracts all icons/spacing back to static
+    /// resting geometry while a context menu is open.
     pub fn freeze_for_menu(&mut self, cfg: &DockConfig, item_index: usize) {
         if cfg.mode != DockMode::Snappy
             || cfg.magnification <= 0.0
@@ -169,30 +157,26 @@ impl SnappyAnimator {
         {
             return;
         }
-        let max_scale = 1.0 + cfg.magnification.clamp(0.0, 2.0);
-        let current = self.scale_springs[item_index].value();
-        let frozen_scale = current.max(1.15).min(max_scale);
-        self.scale_springs[item_index].set_value(frozen_scale);
-        self.frozen_item = Some((item_index, frozen_scale));
+        self.menu_locked = true;
         self.pointer_active = false;
-        self.contract_pending = false;
+        self.pointer_axis = None;
     }
 
-    /// Unfreezes Snappy magnification after a context menu closes. Returns `true` if unfrozen.
+    /// Unlocks Snappy magnification after a context menu closes. Returns `true` if unlocked.
     pub fn unfreeze_menu(&mut self) -> bool {
-        if self.frozen_item.take().is_some() {
+        if self.menu_locked {
+            self.menu_locked = false;
             self.pointer_active = false;
             self.pointer_axis = None;
-            self.contract_pending = false;
             true
         } else {
             false
         }
     }
 
-    /// Returns `true` while magnification scales are frozen for an open context menu.
+    /// Returns `true` while Snappy magnification is locked off for an open context menu.
     pub fn is_frozen(&self) -> bool {
-        self.frozen_item.is_some()
+        self.menu_locked
     }
 
     /// Returns the current integer-rounded icon background bounding box for `item_index`
@@ -218,7 +202,7 @@ impl SnappyAnimator {
         x: f64,
         y: f64,
     ) -> PointerAction {
-        if self.frozen_item.is_some() {
+        if self.menu_locked {
             return PointerAction::default();
         }
         if cfg.mode != DockMode::Snappy
@@ -273,26 +257,16 @@ impl SnappyAnimator {
         };
 
         if in_active_zone {
-            let cancel_contract = self.contract_pending;
             self.pointer_active = true;
-            self.contract_pending = false;
             self.pointer_axis = Some(axis_pos);
             return PointerAction {
                 needs_redraw: true,
-                cancel_contract,
                 ..Default::default()
             };
         }
 
         if self.pointer_active {
             self.pointer_active = false;
-            if cfg.contract_delay > 0 {
-                self.contract_pending = true;
-                return PointerAction {
-                    schedule_contract_ms: Some(cfg.contract_delay),
-                    ..Default::default()
-                };
-            }
             self.pointer_axis = None;
             return PointerAction {
                 needs_redraw: true,
@@ -305,7 +279,7 @@ impl SnappyAnimator {
 
     /// Processes pointer leave from the dock surface.
     pub fn on_pointer_leave(&mut self, cfg: &DockConfig) -> PointerAction {
-        if self.frozen_item.is_some() {
+        if self.menu_locked {
             return PointerAction::default();
         }
         if cfg.mode != DockMode::Snappy || cfg.magnification <= 0.0 {
@@ -313,15 +287,7 @@ impl SnappyAnimator {
         }
 
         self.pointer_active = false;
-        if self.pointer_axis.is_some() {
-            if cfg.contract_delay > 0 {
-                self.contract_pending = true;
-                return PointerAction {
-                    schedule_contract_ms: Some(cfg.contract_delay),
-                    ..Default::default()
-                };
-            }
-            self.pointer_axis = None;
+        if self.pointer_axis.take().is_some() {
             return PointerAction {
                 needs_redraw: true,
                 ..Default::default()
@@ -329,21 +295,6 @@ impl SnappyAnimator {
         }
 
         PointerAction::default()
-    }
-
-    /// Fires when the `ContractDelay` timer expires; clears target so springs contract.
-    pub fn on_contract_timeout(&mut self) -> bool {
-        if self.contract_pending && !self.pointer_active {
-            self.contract_pending = false;
-            self.pointer_axis = None;
-            return true;
-        }
-        false
-    }
-
-    /// Returns `true` while `ContractDelay` is pending before Snappy contraction.
-    pub fn is_contract_pending(&self) -> bool {
-        self.contract_pending
     }
 
     /// Advances all springs by `dt` seconds and updates animated geometry, z-order,
@@ -382,35 +333,28 @@ impl SnappyAnimator {
         self.mag_layout
             .compute(n, pointer_axis, &params, cfg.alignment, cfg.full_width);
 
-        let frozen = self.frozen_item;
         let mut still_animating = false;
-        if let Some((frozen_idx, frozen_scale)) = frozen {
-            if frozen_idx < n {
-                self.scale_springs[frozen_idx].set_value(frozen_scale);
-            }
-        } else {
-            for i in 0..n {
-                let target_scale = self.mag_layout.scales[i];
-                let target_disp = self.mag_layout.displacements[i];
-                if self.scale_springs[i].step(target_scale, dt, SCALE_POS_EPS, SCALE_VEL_EPS) {
-                    still_animating = true;
-                }
-                if self.disp_springs[i].step(target_disp, dt, DISP_POS_EPS, DISP_VEL_EPS) {
-                    still_animating = true;
-                }
-            }
-
-            let target_growth = if cfg.full_width {
-                0.0
-            } else {
-                self.mag_layout.total_growth.max(0.0)
-            };
-            if self
-                .growth_spring
-                .step(target_growth, dt, DISP_POS_EPS, DISP_VEL_EPS)
-            {
+        for i in 0..n {
+            let target_scale = self.mag_layout.scales[i];
+            let target_disp = self.mag_layout.displacements[i];
+            if self.scale_springs[i].step(target_scale, dt, SCALE_POS_EPS, SCALE_VEL_EPS) {
                 still_animating = true;
             }
+            if self.disp_springs[i].step(target_disp, dt, DISP_POS_EPS, DISP_VEL_EPS) {
+                still_animating = true;
+            }
+        }
+
+        let target_growth = if cfg.full_width {
+            0.0
+        } else {
+            self.mag_layout.total_growth.max(0.0)
+        };
+        if self
+            .growth_spring
+            .step(target_growth, dt, DISP_POS_EPS, DISP_VEL_EPS)
+        {
+            still_animating = true;
         }
 
         let p = layout.pill_rect;
@@ -488,7 +432,6 @@ impl SnappyAnimator {
         }
 
         self.input_rect = if !self.pointer_active
-            && !self.contract_pending
             && !still_animating
             && self.is_at_rest()
         {
@@ -537,9 +480,9 @@ impl SnappyAnimator {
                 .all(|s| s.is_settled(0.0, DISP_POS_EPS, DISP_VEL_EPS))
     }
 
-    /// Returns `true` if the pointer is actively tracked on the dock or holding `ContractDelay`.
+    /// Returns `true` if the pointer is actively tracked on the dock.
     pub fn is_magnifying(&self) -> bool {
-        self.pointer_active || self.contract_pending
+        self.pointer_active
     }
 
     /// Hit-tests `(x, y)` against animated (lifted/scaled) item icons in reverse z-order
@@ -633,7 +576,6 @@ mod tests {
             magnification: 0.78,
             spread: 3,
             rise_spacing: 1.0,
-            contract_delay: 0,
             ..DockConfig::default()
         }
     }
@@ -744,9 +686,8 @@ mod tests {
     }
 
     #[test]
-    fn contract_delay_holds_then_contracts_and_collapses_input_rect() {
-        let mut cfg = snappy_cfg(Position::Bottom);
-        cfg.contract_delay = 250;
+    fn pointer_leave_immediately_contracts_and_collapses_input_rect() {
+        let cfg = snappy_cfg(Position::Bottom);
         let layout = DockLayout::compute(&cfg, sample_items(), None);
         let mut anim = SnappyAnimator::with_capacity(layout.items.len());
         anim.sync_layout(&cfg, &layout);
@@ -759,22 +700,10 @@ mod tests {
             anim.step(&cfg, &layout, 1.0 / 120.0);
         }
 
-        // Pointer leaves -> arm ContractDelay timer, keep expanded.
+        // Pointer leaves -> immediately requests contraction redraw.
         let leave_act = anim.on_pointer_leave(&cfg);
-        assert_eq!(leave_act.schedule_contract_ms, Some(250));
-        assert!(!leave_act.needs_redraw);
-
-        // Re-entry cancels contract timer.
-        let reenter = anim.on_pointer_motion(&cfg, &layout, hx, hy);
-        assert!(reenter.cancel_contract);
-        assert!(!anim.on_contract_timeout());
-
-        // Leave again and fire timeout.
-        assert_eq!(
-            anim.on_pointer_leave(&cfg).schedule_contract_ms,
-            Some(250)
-        );
-        assert!(anim.on_contract_timeout());
+        assert!(leave_act.needs_redraw);
+        assert!(!anim.is_magnifying());
 
         // Step until all springs settle back to rest.
         let mut settled = false;
@@ -822,23 +751,50 @@ mod tests {
     }
 
     #[test]
-    fn freeze_for_menu_holds_item_scale_above_threshold_and_ignores_pointer_leave() {
+    fn freeze_for_menu_contracts_all_icons_and_spacing_to_static_rest_until_unfrozen() {
         let cfg = snappy_cfg(Position::Bottom);
         let layout = DockLayout::compute(&cfg, sample_items(), None);
         let mut anim = SnappyAnimator::with_capacity(layout.items.len());
         anim.sync_layout(&cfg, &layout);
 
-        anim.freeze_for_menu(&cfg, 1);
-        assert!(anim.is_frozen());
-        // Leave/motion must be ignored and springs stay frozen until unfreeze_menu.
-        assert_eq!(anim.on_pointer_leave(&cfg), PointerAction::default());
-        assert!(!anim.step(&cfg, &layout, 1.0 / 60.0));
-        assert!(anim.animated_items()[1].scale >= 1.15 - 1e-5);
-        assert!(anim.animated_icon_bg_rect(&layout, 1).is_some());
+        // Hover to magnify icons and expand neighbor spacing/pill growth.
+        let mid_bg = layout.items[2].icon_bg_rect;
+        let hx = mid_bg.x as f64 + mid_bg.width as f64 * 0.5;
+        let hy = mid_bg.y as f64 + mid_bg.height as f64 * 0.5;
+        anim.on_pointer_motion(&cfg, &layout, hx, hy);
+        for _ in 0..40 {
+            anim.step(&cfg, &layout, 1.0 / 120.0);
+        }
+        assert!(anim.animated_items()[2].scale > 1.5);
+        assert!(anim.animated_pill_rect().w > layout.pill_rect.width as f32 + 5.0);
 
+        // Opening context menu locks Snappy off and smoothly contracts to static rest.
+        anim.freeze_for_menu(&cfg, 2);
+        assert!(anim.is_frozen());
+        assert_eq!(anim.on_pointer_motion(&cfg, &layout, hx, hy), PointerAction::default());
+        assert_eq!(anim.on_pointer_leave(&cfg), PointerAction::default());
+
+        let mut settled = false;
+        for _ in 0..400 {
+            if !anim.step(&cfg, &layout, 1.0 / 120.0) {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled);
+        assert!(anim.is_at_rest());
+        assert_eq!(anim.input_rect(), layout.pill_rect);
+        for item in anim.animated_items() {
+            assert!((item.scale - 1.0).abs() < 1e-3);
+            assert!(item.main_disp.abs() < 0.1);
+        }
+        assert!((anim.animated_pill_rect().w - layout.pill_rect.width as f32).abs() < 0.5);
+
+        // Closing menu unlocks hover magnification again.
         assert!(anim.unfreeze_menu());
         assert!(!anim.is_frozen());
         assert!(!anim.unfreeze_menu());
+        assert!(anim.on_pointer_motion(&cfg, &layout, hx, hy).needs_redraw);
         assert!(anim.step(&cfg, &layout, 1.0 / 60.0));
     }
 }

@@ -13,20 +13,20 @@ use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Duration;
 
 use calloop::generic::Generic;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use calloop_wayland_source::WaylandSource;
-use snappy_core::config::{default_config_path};
+use snappy_core::config::default_config_path;
 use snappy_core::state::{DockState, default_pinned_path};
 use snappy_wm::{HyprlandBackend, WmBackend, WmError};
 use tracing_subscriber::EnvFilter;
 
 use snappy_dock::ipc::{ControlBindError, ControlCommand, ControlServer, default_control_socket_path};
+use snappy_dock::systemd;
 use snappy_dock::watcher::ConfigWatcher;
 use snappy_dock::wayland::WaylandDock;
 
@@ -34,12 +34,27 @@ use crate::app::{DockApp, load_config_with_warnings};
 use crate::cli::CliMode;
 
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
-static SIGNAL_PIPE_WRITE_FD: OnceLock<RawFd> = OnceLock::new();
+static RELOAD_REQUESTED: AtomicBool = AtomicBool::new(false);
+static SIGNAL_PIPE_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
 
-extern "C" fn handle_signal(_sig: libc::c_int) {
-    SHUTDOWN_REQUESTED.store(true, Ordering::Relaxed);
-    if let Some(&fd) = SIGNAL_PIPE_WRITE_FD.get() {
-        let byte: u8 = 1;
+fn ignore_sigpipe() {
+    // SAFETY: `SIG_IGN` is a valid disposition for `SIGPIPE`, preventing broken
+    // control-socket client writes from terminating the dock process.
+    unsafe {
+        let _ = libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+}
+
+extern "C" fn handle_signal(sig: libc::c_int) {
+    match sig {
+        libc::SIGHUP => RELOAD_REQUESTED.store(true, Ordering::Release),
+        libc::SIGINT | libc::SIGTERM => SHUTDOWN_REQUESTED.store(true, Ordering::Release),
+        _ => SHUTDOWN_REQUESTED.store(true, Ordering::Release),
+    }
+
+    let fd = SIGNAL_PIPE_WRITE_FD.load(Ordering::Acquire);
+    if fd >= 0 {
+        let byte: u8 = if sig == libc::SIGHUP { b'R' } else { b'Q' };
         // SAFETY: `write(2)` is async-signal-safe and writes 1 byte to wake `calloop`.
         unsafe {
             let _ = libc::write(fd, (&raw const byte).cast::<libc::c_void>(), 1);
@@ -47,17 +62,24 @@ extern "C" fn handle_signal(_sig: libc::c_int) {
     }
 }
 
-fn install_signal_handlers() {
-    // SAFETY: `handle_signal` only performs an atomic store and optional write(2).
+unsafe fn install_sigaction_restart(sig: libc::c_int) {
+    // SAFETY: Zeroed `sigaction` with `sa_sigaction` pointing to async-signal-safe
+    // `handle_signal` and `SA_RESTART` flag.
     unsafe {
-        libc::signal(
-            libc::SIGINT,
-            handle_signal as *const () as libc::sighandler_t,
-        );
-        libc::signal(
-            libc::SIGTERM,
-            handle_signal as *const () as libc::sighandler_t,
-        );
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = handle_signal as *const () as libc::sighandler_t;
+        sa.sa_flags = libc::SA_RESTART;
+        let _ = libc::sigemptyset(&mut sa.sa_mask);
+        let _ = libc::sigaction(sig, &sa, std::ptr::null_mut());
+    }
+}
+
+fn install_signal_handlers() {
+    // SAFETY: `handle_signal` only performs atomic stores and an async-signal-safe write(2).
+    unsafe {
+        install_sigaction_restart(libc::SIGINT);
+        install_sigaction_restart(libc::SIGTERM);
+        install_sigaction_restart(libc::SIGHUP);
     }
 }
 
@@ -84,7 +106,7 @@ fn init_logging(verbosity: u8) {
 
 struct SignalSelfPipe {
     read_fd: OwnedFd,
-    _write_fd: OwnedFd,
+    write_fd: OwnedFd,
 }
 
 impl SignalSelfPipe {
@@ -99,14 +121,11 @@ impl SignalSelfPipe {
         let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
         // SAFETY: Same as above.
         let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
-        let _ = SIGNAL_PIPE_WRITE_FD.set(write_fd.as_raw_fd());
+        SIGNAL_PIPE_WRITE_FD.store(write_fd.as_raw_fd(), Ordering::Release);
 
         install_signal_handlers();
 
-        Ok(Self {
-            read_fd,
-            _write_fd: write_fd,
-        })
+        Ok(Self { read_fd, write_fd })
     }
 
     fn drain(&self) {
@@ -120,10 +139,28 @@ impl SignalSelfPipe {
                     buf.len(),
                 )
             };
-            if n <= 0 {
+            if n < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break;
+            }
+            if n == 0 {
                 break;
             }
         }
+    }
+}
+
+impl Drop for SignalSelfPipe {
+    fn drop(&mut self) {
+        let _ = SIGNAL_PIPE_WRITE_FD.compare_exchange(
+            self.write_fd.as_raw_fd(),
+            -1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 }
 
@@ -145,7 +182,7 @@ impl AsFd for NonOwningFd {
 
 // ── Calloop wiring for Wayland dock mode ──────────────────────────────────────
 
-type FloatingPollToken = Rc<RefCell<Option<RegistrationToken>>>;
+type SharedToken = Rc<RefCell<Option<RegistrationToken>>>;
 
 fn apply_dodge_overlaps(dock: &mut WaylandDock<DockApp>) {
     let outputs = dock.output_names();
@@ -158,7 +195,7 @@ fn apply_dodge_overlaps(dock: &mut WaylandDock<DockApp>) {
 fn sync_floating_poll_timer(
     handle: &LoopHandle<'static, WaylandDock<DockApp>>,
     dock: &WaylandDock<DockApp>,
-    poll_token: &FloatingPollToken,
+    poll_token: &SharedToken,
 ) {
     let need_poll = dock.view().has_any_floating_on_active_workspaces();
     if !need_poll {
@@ -215,11 +252,13 @@ fn sync_floating_poll_timer(
 fn register_hypr_socket_source(
     handle: &LoopHandle<'static, WaylandDock<DockApp>>,
     fd: RawFd,
-    poll_token: FloatingPollToken,
+    poll_token: SharedToken,
+    hypr_token: SharedToken,
 ) {
     let source = Generic::new(NonOwningFd(fd), Interest::READ, Mode::Level);
     let handle_clone = handle.clone();
-    if let Err(err) = handle.insert_source(source, move |_, _, dock| {
+    let hypr_slot = Rc::clone(&hypr_token);
+    match handle.insert_source(source, move |_, _, dock| {
         let res = dock.view_mut().handle_hypr_events();
         match res {
             Ok(changed) => {
@@ -233,13 +272,19 @@ fn register_hypr_socket_source(
             }
             Err(WmError::NotConnected) => {
                 tracing::warn!("Hyprland Socket2 disconnected; scheduling reconnect");
-                schedule_hypr_reconnect(&handle_clone, Rc::clone(&poll_token));
+                *hypr_slot.borrow_mut() = None;
+                schedule_hypr_reconnect(&handle_clone, Rc::clone(&poll_token), Rc::clone(&hypr_slot));
                 Ok(PostAction::Remove)
             }
             Err(err) => {
                 tracing::warn!("Hyprland Socket2 read error: {err}");
                 if dock.view().backend.event_fd().is_none() {
-                    schedule_hypr_reconnect(&handle_clone, Rc::clone(&poll_token));
+                    *hypr_slot.borrow_mut() = None;
+                    schedule_hypr_reconnect(
+                        &handle_clone,
+                        Rc::clone(&poll_token),
+                        Rc::clone(&hypr_slot),
+                    );
                     Ok(PostAction::Remove)
                 } else {
                     Ok(PostAction::Continue)
@@ -247,17 +292,24 @@ fn register_hypr_socket_source(
             }
         }
     }) {
-        tracing::error!("Failed to register Hyprland Socket2 source in calloop: {err}");
+        Ok(tok) => {
+            *hypr_token.borrow_mut() = Some(tok);
+        }
+        Err(err) => {
+            tracing::error!("Failed to register Hyprland Socket2 source in calloop: {err}");
+        }
     }
 }
 
 fn schedule_hypr_reconnect(
     handle: &LoopHandle<'static, WaylandDock<DockApp>>,
-    poll_token: FloatingPollToken,
+    poll_token: SharedToken,
+    hypr_token: SharedToken,
 ) {
     let handle_clone = handle.clone();
+    let hypr_slot = Rc::clone(&hypr_token);
     let timer = Timer::from_duration(Duration::from_millis(500));
-    if let Err(err) = handle.insert_source(timer, move |_, _, dock| {
+    match handle.insert_source(timer, move |_, _, dock| {
         match dock.view_mut().reconnect_and_resync() {
             Ok(changed) => {
                 if changed {
@@ -266,8 +318,14 @@ fn schedule_hypr_reconnect(
                 }
                 apply_dodge_overlaps(dock);
                 sync_floating_poll_timer(&handle_clone, dock, &poll_token);
+                *hypr_slot.borrow_mut() = None;
                 if let Some(fd) = dock.view().backend.event_fd() {
-                    register_hypr_socket_source(&handle_clone, fd, Rc::clone(&poll_token));
+                    register_hypr_socket_source(
+                        &handle_clone,
+                        fd,
+                        Rc::clone(&poll_token),
+                        Rc::clone(&hypr_slot),
+                    );
                 }
                 TimeoutAction::Drop
             }
@@ -277,11 +335,19 @@ fn schedule_hypr_reconnect(
             }
         }
     }) {
-        tracing::error!("Failed to schedule Hyprland reconnect timer: {err}");
+        Ok(tok) => {
+            *hypr_token.borrow_mut() = Some(tok);
+        }
+        Err(err) => {
+            tracing::error!("Failed to schedule Hyprland reconnect timer: {err}");
+        }
     }
 }
 
-fn config_affects_icon_cache(old: &snappy_core::config::DockConfig, new: &snappy_core::config::DockConfig) -> bool {
+fn config_affects_icon_cache(
+    old: &snappy_core::config::DockConfig,
+    new: &snappy_core::config::DockConfig,
+) -> bool {
     old.icon_theme != new.icon_theme
         || old.icon_fallback != new.icon_fallback
         || old.icon_overrides != new.icon_overrides
@@ -293,7 +359,7 @@ fn config_affects_icon_cache(old: &snappy_core::config::DockConfig, new: &snappy
 fn perform_live_reload(
     handle: &LoopHandle<'static, WaylandDock<DockApp>>,
     dock: &mut WaylandDock<DockApp>,
-    poll_token: &FloatingPollToken,
+    poll_token: &SharedToken,
     reload_config: bool,
     reload_pinned: bool,
 ) {
@@ -351,6 +417,10 @@ fn perform_live_reload(
 }
 
 fn run_wayland_dock() -> Result<(), String> {
+    ignore_sigpipe();
+    SHUTDOWN_REQUESTED.store(false, Ordering::Release);
+    RELOAD_REQUESTED.store(false, Ordering::Release);
+
     let config_path = default_config_path();
     let pinned_path = default_pinned_path();
     match config_path.as_deref() {
@@ -403,17 +473,20 @@ fn run_wayland_dock() -> Result<(), String> {
     let handle = event_loop.handle();
     dock.set_loop_handle(handle.clone());
 
-    let poll_token: FloatingPollToken = Rc::new(RefCell::new(None));
+    let poll_token: SharedToken = Rc::new(RefCell::new(None));
+    let hypr_token: SharedToken = Rc::new(RefCell::new(None));
+    let ipc_token: SharedToken = Rc::new(RefCell::new(None));
+
     sync_floating_poll_timer(&handle, &dock, &poll_token);
 
-    WaylandSource::new(conn, event_queue)
+    let wayland_token = WaylandSource::new(conn, event_queue)
         .insert(handle.clone())
         .map_err(|e| format!("failed to insert WaylandSource: {e}"))?;
 
     if let Some(fd) = dock.view().backend.event_fd() {
-        register_hypr_socket_source(&handle, fd, Rc::clone(&poll_token));
+        register_hypr_socket_source(&handle, fd, Rc::clone(&poll_token), Rc::clone(&hypr_token));
     } else {
-        schedule_hypr_reconnect(&handle, Rc::clone(&poll_token));
+        schedule_hypr_reconnect(&handle, Rc::clone(&poll_token), Rc::clone(&hypr_token));
     }
 
     let watch_handle = handle.clone();
@@ -447,8 +520,9 @@ fn run_wayland_dock() -> Result<(), String> {
 
     let ipc_handle = handle.clone();
     let ipc_poll_token = Rc::clone(&poll_token);
+    let ipc_token_slot = Rc::clone(&ipc_token);
     let ipc_source = Generic::new(control_server, Interest::READ, Mode::Level);
-    let ipc_token = match handle.insert_source(ipc_source, move |_, server, dock| {
+    match handle.insert_source(ipc_source, move |_, server, dock| {
         let mut kill_requested = false;
         server.accept_and_handle(|cmd| match cmd {
             ControlCommand::Status => {
@@ -467,7 +541,9 @@ fn run_wayland_dock() -> Result<(), String> {
             }
             ControlCommand::Reload => {
                 tracing::info!("Reload requested via control socket");
+                systemd::notify_reloading();
                 perform_live_reload(&ipc_handle, dock, &ipc_poll_token, true, true);
+                systemd::notify_ready();
                 "reloaded".to_string()
             }
             ControlCommand::Toggle => {
@@ -489,34 +565,51 @@ fn run_wayland_dock() -> Result<(), String> {
             }
         });
         if kill_requested {
+            *ipc_token_slot.borrow_mut() = None;
             Ok(PostAction::Remove)
         } else {
             Ok(PostAction::Continue)
         }
     }) {
-        Ok(tok) => Some(tok),
+        Ok(tok) => {
+            *ipc_token.borrow_mut() = Some(tok);
+        }
         Err(err) => {
             tracing::warn!("Failed to insert ControlServer into calloop: {err}");
-            None
         }
-    };
+    }
 
-    match SignalSelfPipe::new() {
+    let sig_handle = handle.clone();
+    let sig_poll_token = Rc::clone(&poll_token);
+    let sig_token = match SignalSelfPipe::new() {
         Ok(sig_pipe) => {
             let source = Generic::new(sig_pipe, Interest::READ, Mode::Level);
-            if let Err(err) = handle.insert_source(source, |_, pipe, dock| {
+            match handle.insert_source(source, move |_, pipe, dock| {
                 pipe.drain();
-                dock.close_all_popups();
-                dock.request_exit();
+                if RELOAD_REQUESTED.swap(false, Ordering::AcqRel) {
+                    tracing::info!("Reload requested via SIGHUP");
+                    systemd::notify_reloading();
+                    perform_live_reload(&sig_handle, dock, &sig_poll_token, true, true);
+                    systemd::notify_ready();
+                }
+                if SHUTDOWN_REQUESTED.load(Ordering::Acquire) {
+                    dock.close_all_popups();
+                    dock.request_exit();
+                }
                 Ok(PostAction::Continue)
             }) {
-                tracing::warn!("Failed to register signal pipe in calloop: {err}");
+                Ok(tok) => Some(tok),
+                Err(err) => {
+                    tracing::warn!("Failed to register signal pipe in calloop: {err}");
+                    None
+                }
             }
         }
         Err(err) => {
             tracing::warn!("Failed to create signal self-pipe: {err}");
+            None
         }
-    }
+    };
 
     tracing::info!(
         "Dock ready (mode={:?}, pos={:?}, autohide={:?}, curve={:?}, socket={})",
@@ -526,37 +619,58 @@ fn run_wayland_dock() -> Result<(), String> {
         dock.view().cfg.curve,
         default_control_socket_path().display()
     );
+    systemd::notify_ready();
 
-    while !dock.should_exit() && !SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
+    let mut loop_error: Option<String> = None;
+    while !dock.should_exit() && !SHUTDOWN_REQUESTED.load(Ordering::Acquire) {
         if let Err(err) = event_loop.dispatch(None, &mut dock) {
             if let calloop::Error::IoError(ref io_err) = err
                 && io_err.kind() == io::ErrorKind::Interrupted
             {
                 continue;
             }
-            return Err(format!("event loop error: {err}"));
+            loop_error = Some(format!("event loop error: {err}"));
+            break;
         }
     }
 
-    // Explicitly tear down calloop sources so `ControlServer::drop` runs immediately
-    // even when other closures captured a `LoopHandle` clone.
-    if let Some(tok) = ipc_token {
+    // Always run full teardown on every exit path (clean quit, SIGTERM, or Wayland disconnect).
+    systemd::notify_stopping();
+    dock.close_all_popups();
+
+    // Explicitly tear down calloop sources so `ControlServer::drop` (socket unlink),
+    // `ConfigWatcher` drop, and timers run immediately even when closures captured `LoopHandle`.
+    if let Some(tok) = ipc_token.borrow_mut().take() {
         handle.remove(tok);
     }
     if let Some(tok) = watch_token {
         handle.remove(tok);
     }
+    if let Some(tok) = sig_token {
+        handle.remove(tok);
+    }
+    if let Some(tok) = hypr_token.borrow_mut().take() {
+        handle.remove(tok);
+    }
     if let Some(tok) = poll_token.borrow_mut().take() {
         handle.remove(tok);
     }
-    dock.close_all_popups();
-    let _ = event_loop.dispatch(Some(Duration::ZERO), &mut dock);
+    if loop_error.is_none() {
+        let _ = event_loop.dispatch(Some(Duration::ZERO), &mut dock);
+    }
+    handle.remove(wayland_token);
+
+    if let Some(err) = loop_error {
+        return Err(err);
+    }
 
     tracing::info!("Exiting cleanly");
     Ok(())
 }
 
 fn main() -> ExitCode {
+    ignore_sigpipe();
+
     let opts = match cli::parse_cli_args() {
         Ok(o) => o,
         Err(err) => {
@@ -608,4 +722,62 @@ fn main() -> ExitCode {
     }
 
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    static SIGNAL_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn read_available_bytes(fd: RawFd) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 16];
+        loop {
+            // SAFETY: `fd` is a valid non-blocking pipe read descriptor.
+            let n = unsafe {
+                libc::read(
+                    fd,
+                    buf.as_mut_ptr().cast::<libc::c_void>(),
+                    buf.len(),
+                )
+            };
+            if n <= 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n as usize]);
+        }
+        out
+    }
+
+    #[test]
+    fn signal_self_pipe_distinguishes_sighup_reload_and_sigterm_shutdown() {
+        let _guard = SIGNAL_TEST_LOCK.lock().expect("lock signal test");
+        SHUTDOWN_REQUESTED.store(false, Ordering::Release);
+        RELOAD_REQUESTED.store(false, Ordering::Release);
+
+        let pipe = SignalSelfPipe::new().expect("create SignalSelfPipe");
+        assert!(SIGNAL_PIPE_WRITE_FD.load(Ordering::Acquire) >= 0);
+
+        handle_signal(libc::SIGHUP);
+        assert!(RELOAD_REQUESTED.load(Ordering::Acquire));
+        assert!(!SHUTDOWN_REQUESTED.load(Ordering::Acquire));
+        assert_eq!(read_available_bytes(pipe.read_fd.as_raw_fd()), vec![b'R']);
+        assert!(RELOAD_REQUESTED.swap(false, Ordering::AcqRel));
+
+        handle_signal(libc::SIGTERM);
+        assert!(SHUTDOWN_REQUESTED.load(Ordering::Acquire));
+        assert!(!RELOAD_REQUESTED.load(Ordering::Acquire));
+        assert_eq!(read_available_bytes(pipe.read_fd.as_raw_fd()), vec![b'Q']);
+
+        handle_signal(libc::SIGINT);
+        pipe.drain();
+        assert!(read_available_bytes(pipe.read_fd.as_raw_fd()).is_empty());
+
+        drop(pipe);
+        assert_eq!(SIGNAL_PIPE_WRITE_FD.load(Ordering::Acquire), -1);
+        SHUTDOWN_REQUESTED.store(false, Ordering::Release);
+        RELOAD_REQUESTED.store(false, Ordering::Release);
+    }
 }

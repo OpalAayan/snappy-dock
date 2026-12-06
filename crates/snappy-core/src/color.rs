@@ -81,6 +81,9 @@ impl Color {
     }
 
     /// Converts this color to premultiplied `[B, G, R, A]` (Wayland `wl_shm` `ARGB8888` on little-endian).
+    ///
+    /// Note: Wayland `WL_SHM_FORMAT_ARGB8888` stores bytes in `[B, G, R, A]` order on x86_64/aarch64
+    /// little-endian hosts, whereas `tiny-skia` produces `[R, G, B, A]`.
     pub const fn to_premultiplied_bgra(self) -> [u8; 4] {
         let [pm_r, pm_g, pm_b, a] = self.to_premultiplied_rgba();
         [pm_b, pm_g, pm_r, a]
@@ -132,6 +135,9 @@ impl Color {
     }
 }
 
+/// Rounded 8-bit premultiplication: `(c * a + 127) / 255`.
+///
+/// Guarantees `premultiply_channel(c, a) <= a` for all `c, a`, which `tiny-skia` requires.
 const fn premultiply_channel(c: u8, a: u8) -> u8 {
     ((c as u16 * a as u16 + 127) / 255) as u8
 }
@@ -391,8 +397,22 @@ mod tests {
             "rgba(0, 0, 0, 0.5, 1)",
             "rgba(0, 0, 0, 0.5",
             "rgba 0, 0, 0, 0.5)",
+            "rgba(0, 0, 0, NaN)",
+            "rgba(0, 0, 0, inf)",
+            "rgba(0, 0, 0, inf%)",
         ] {
             assert!(Color::parse(bad).is_err(), "expected error for {bad:?}");
+        }
+    }
+
+    #[test]
+    fn premultiply_invariant_holds_for_all_alpha_values() {
+        for a in 0..=255u8 {
+            let pm = Color::from_rgba(255, 200, 1, a).to_premultiplied_rgba();
+            assert!(pm[0] <= pm[3]);
+            assert!(pm[1] <= pm[3]);
+            assert!(pm[2] <= pm[3]);
+            assert_eq!(pm[3], a);
         }
     }
 }

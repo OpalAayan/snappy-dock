@@ -1,0 +1,231 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- App icon rounded-square clip -->
+    <clipPath id="icon-clip">
+      <rect width="512" height="512" rx="112" ry="112" />
+    </clipPath>
+
+    <!-- Wide silky blurs (userSpaceOnUse prevents clip-edge darkening; pure neutral grays prevent 8-bit hue banding) -->
+    <filter id="silk-blur-wide" filterUnits="userSpaceOnUse" x="-240" y="-240" width="992" height="992">
+      <feGaussianBlur stdDeviation="44" />
+    </filter>
+    <filter id="silk-blur-fold" filterUnits="userSpaceOnUse" x="-240" y="-240" width="992" height="992">
+      <feGaussianBlur stdDeviation="28" />
+    </filter>
+
+    <!-- Pure neutral monochrome base & right-side vignette (R=G=B eliminates dark-mode hue banding) -->
+    <linearGradient id="bg-base" x1="0%" y1="35%" x2="88%" y2="48%">
+      <stop offset="0%" stop-color="#1e1e1e" />
+      <stop offset="45%" stop-color="#0d0d0d" />
+      <stop offset="76%" stop-color="#030303" />
+      <stop offset="100%" stop-color="#000000" />
+    </linearGradient>
+
+    <linearGradient id="right-black" x1="42%" y1="25%" x2="90%" y2="48%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0" />
+      <stop offset="62%" stop-color="#000000" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.97" />
+    </linearGradient>
+  </defs>
+
+  <!-- ==================== 1. FLOWING SILK WAVE BACKGROUND ==================== -->
+  <g clip-path="url(#icon-clip)">
+    <rect width="512" height="512" fill="url(#bg-base)" />
+
+    <!-- Upper-left soft charcoal silk swell -->
+    <g filter="url(#silk-blur-wide)">
+      <path d="M -130 -130 L 185 -130 C 192 35, 205 160, 272 310 C 330 438, 375 520, 410 630 L -130 630 Z"
+            fill="#292929" />
+    </g>
+
+    <!-- Dark S-curve fold valley separating upper swell and hero ridge -->
+    <g filter="url(#silk-blur-fold)">
+      <path d="M 92 -110 C 122 35, 118 158, 178 292 C 230 406, 294 505, 360 620 L 236 620 C 178 500, 124 392, 82 275 C 40 158, 34 40, 18 -110 Z"
+            fill="#080808" opacity="0.92" />
+    </g>
+
+    <!-- Hero bright silver-charcoal silk ridge (mid-left sweeping to bottom-center) -->
+    <g filter="url(#silk-blur-fold)">
+      <path d="M -120 172 C -30 180, 44 212, 88 280 C 132 348, 180 450, 272 620 L 116 620 C 72 490, 36 398, -22 338 C -56 302, -88 288, -120 286 Z"
+            fill="#414141" />
+    </g>
+
+    <!-- Crest highlight along hero wave -->
+    <g filter="url(#silk-blur-wide)">
+      <path d="M -90 222 C -8 234, 48 266, 86 332 C 124 398, 168 488, 218 595"
+            fill="none" stroke="#525252" stroke-width="48" stroke-linecap="round" opacity="0.46" />
+    </g>
+
+    <!-- Diagonal shadow fold above bottom-left corner -->
+    <g filter="url(#silk-blur-fold)">
+      <path d="M -110 322 C -36 346, 26 418, 116 620 L 34 620 C -16 482, -56 422, -110 398 Z"
+            fill="#0d0d0d" opacity="0.92" />
+    </g>
+
+    <!-- Bottom-left secondary silk swell -->
+    <g filter="url(#silk-blur-wide)">
+      <path d="M -110 398 C -30 424, 18 488, 76 620 L -110 620 Z"
+            fill="#3d3d3d" />
+    </g>
+
+    <!-- Smoothly preserve deep black on the right half -->
+    <rect width="512" height="512" fill="url(#right-black)" />
+  </g>
+
+  <!-- ==================== 2. REFERENCE AXES (SKETCHY MULTI-LINE) ==================== -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- Vertical axis: extends above dome apex (y=118.5) down to bottom (y=453) -->
+    <path d="M 255.6 118.5
+             C 256.8 165, 257.2 230, 257.0 300
+             C 256.9 365, 256.3 418, 254.7 453.0
+             L 253.7 453.0
+             C 253.5 418, 253.6 365, 253.7 300
+             C 253.8 230, 254.2 165, 255.0 118.5 Z"
+          fill="#f4f4f4" opacity="0.94" />
+    <path d="M 255.9 128.0 C 254.9 218, 256.1 335, 254.3 446.0"
+          fill="none" stroke="#ffffff" stroke-width="1.0" opacity="0.45" />
+
+    <!-- Horizontal axis linking the two inflection circles -->
+    <path d="M 149.0 301.2 C 205.0 300.6, 295.0 299.6, 362.5 299.0"
+          fill="none" stroke="#f2f2f2" stroke-width="2.5" opacity="0.92" />
+    <path d="M 151.0 299.9 C 218.0 300.9, 292.0 298.8, 360.5 300.0"
+          fill="none" stroke="#ffffff" stroke-width="1.0" opacity="0.44" />
+  </g>
+
+  <!-- ==================== 3. BELL CURVE (SMOOTH RIBBON + TIGHT MULTI-LINE SKETCH) ==================== -->
+  <g>
+    <!-- Left arc smooth tapered chalk silhouette -->
+    <path d="M 24.9 388.7
+             C 35.1 387.6, 45.0 388.6, 55.4 385.3
+             C 65.9 382.1, 77.2 376.5, 87.3 369.3
+             C 97.4 362.1, 107.2 353.3, 116.1 342.2
+             C 125.0 331.0, 132.6 318.4, 140.7 302.2
+             C 148.8 286.0, 156.5 264.3, 164.8 245.2
+             C 173.0 226.1, 181.3 202.7, 190.5 187.5
+             C 199.6 172.4, 208.7 162.1, 219.6 154.3
+             C 230.5 146.4, 245.6 141.9, 255.9 140.5
+             C 266.1 139.0, 273.6 143.0, 281.2 145.6
+             C 288.7 148.3, 294.4 152.7, 301.0 156.3
+             L 302.0 154.7
+             C 295.6 150.3, 290.6 144.6, 282.8 141.4
+             C 275.0 138.1, 266.2 133.7, 255.1 135.1
+             C 244.1 136.5, 228.0 141.5, 216.4 149.7
+             C 204.8 157.9, 195.0 169.0, 185.5 184.5
+             C 176.0 200.0, 167.6 223.6, 159.2 242.8
+             C 150.9 262.0, 143.4 283.6, 135.5 299.6
+             C 127.6 315.6, 120.3 327.8, 111.9 338.8
+             C 103.4 349.9, 94.2 358.4, 84.7 365.7
+             C 75.1 373.0, 64.5 379.0, 54.6 382.7
+             C 44.6 386.3, 34.7 386.0, 24.7 387.7 Z"
+          fill="#ffffff" opacity="0.96" />
+
+    <!-- Tightly weaving multi-line chalk passes along left arc -->
+    <path d="M 24.9 388.6 C 35.0 387.4, 45.0 388.3, 55.3 384.9 C 65.6 381.6, 76.9 375.9, 86.8 368.5 C 96.6 361.2, 106.1 352.2, 114.6 340.9 C 123.0 329.6, 129.9 316.9, 137.7 300.7 C 145.4 284.4, 152.6 262.7, 160.8 243.5 C 169.1 224.3, 177.6 200.6, 187.1 185.5 C 196.7 170.3, 206.9 160.2, 218.3 152.5 C 229.8 144.8, 245.1 140.5, 255.7 139.2 C 266.2 137.9, 274.0 141.8, 281.6 144.5 C 289.2 147.3, 294.8 152.0, 301.3 155.8"
+          fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity="0.72" />
+    <path d="M 24.8 388.0 C 34.8 386.4, 44.7 386.8, 54.7 383.2 C 64.8 379.7, 75.6 373.8, 85.3 366.5 C 95.0 359.3, 104.3 350.7, 113.1 339.8 C 122.0 328.9, 130.1 317.0, 138.5 301.1 C 146.8 285.2, 154.7 263.5, 163.1 244.5 C 171.5 225.4, 180.0 202.1, 189.1 186.7 C 198.2 171.2, 206.7 160.0, 217.8 151.7 C 228.8 143.3, 244.6 138.0, 255.3 136.5 C 266.1 135.0, 274.6 139.4, 282.4 142.6 C 290.1 145.7, 295.2 151.1, 301.6 155.3"
+          fill="none" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round" opacity="0.56" />
+    <!-- Subtle dry-chalk tail wisps on left -->
+    <path d="M 42.0 385.5 C 62.0 381.0, 82.0 370.5, 98.0 356.5" fill="none" stroke="#ffffff" stroke-width="1.0" stroke-linecap="round" opacity="0.48" />
+
+    <!-- Right arc smooth tapered chalk silhouette -->
+    <path d="M 327.3 197.0
+             C 332.8 209.0, 338.5 220.3, 343.8 233.0
+             C 349.2 245.7, 354.8 261.9, 359.4 273.1
+             C 364.1 284.3, 366.3 289.3, 371.8 300.1
+             C 377.4 310.9, 385.3 327.2, 392.8 338.0
+             C 400.2 348.9, 407.7 358.1, 416.5 365.3
+             C 425.3 372.4, 433.7 377.1, 445.5 381.0
+             C 457.2 384.9, 473.2 386.1, 487.1 388.7
+             L 487.3 387.7
+             C 473.7 384.5, 457.8 382.3, 446.5 378.0
+             C 435.2 373.7, 427.7 368.9, 419.5 361.7
+             C 411.3 354.6, 404.3 345.7, 397.2 335.0
+             C 390.2 324.3, 382.4 308.2, 377.0 297.5
+             C 371.5 286.8, 369.4 282.0, 364.6 270.9
+             C 359.8 259.8, 354.1 243.5, 348.2 231.0
+             C 342.2 218.6, 335.3 207.8, 328.9 196.2 Z"
+          fill="#ffffff" opacity="0.96" />
+
+    <!-- Tightly weaving multi-line chalk passes along right arc -->
+    <path d="M 327.8 196.7 C 333.5 208.7, 339.4 219.9, 344.9 232.5 C 350.4 245.1, 356.1 261.4, 361.1 272.4 C 366.1 283.4, 369.1 288.0, 374.9 298.5 C 380.8 309.1, 388.8 325.1, 396.1 335.8 C 403.4 346.5, 410.3 355.4, 418.6 362.8 C 426.9 370.2, 434.3 375.9, 445.8 380.2 C 457.2 384.4, 473.3 385.7, 487.1 388.5"
+          fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity="0.72" />
+    <path d="M 328.4 196.5 C 334.5 208.2, 341.1 219.1, 346.9 231.6 C 352.7 244.1, 358.6 260.3, 363.1 271.5 C 367.6 282.8, 368.8 288.1, 374.0 299.0 C 379.1 310.0, 386.8 326.3, 394.0 337.2 C 401.2 348.1, 408.6 357.4, 417.3 364.3 C 426.0 371.3, 434.5 375.0, 446.2 378.9 C 457.9 382.9, 473.6 385.0, 487.2 388.0"
+          fill="none" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round" opacity="0.56" />
+    <!-- Subtle dry-chalk tail wisps on right -->
+    <path d="M 412.0 356.0 C 428.0 371.0, 448.0 381.0, 470.0 385.5" fill="none" stroke="#ffffff" stroke-width="1.0" stroke-linecap="round" opacity="0.48" />
+  </g>
+
+  <!-- ==================== 4. INFLECTION CIRCLES (LOOSE HAND-DRAWN MULTI-LOOPS) ==================== -->
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Left circle around (138.1, 300.9) — 3 sketchy organic loops -->
+    <path d="M 131.5 289.0 C 141.0 285.0, 152.0 291.5, 151.5 301.5 C 151.0 310.8, 141.2 316.0, 132.5 312.5 C 124.2 309.0, 122.8 297.5, 129.5 290.5 C 133.5 286.5, 139.0 286.2, 143.0 288.0"
+          stroke-width="3.0" opacity="0.95" />
+    <path d="M 145.5 291.5 C 152.5 297.0, 152.5 307.5, 144.8 312.8 C 137.0 317.8, 126.5 313.5, 125.0 304.0 C 123.6 294.5, 132.0 286.5, 141.5 288.5 C 146.5 289.5, 149.8 292.8, 151.0 297.5"
+          stroke-width="2.0" opacity="0.76" />
+    <path d="M 127.0 296.5 C 128.5 287.5, 139.0 284.5, 146.5 290.5 C 153.5 296.0, 151.5 309.5, 140.5 313.0 C 131.5 315.8, 123.5 307.5, 127.8 297.0"
+          stroke-width="1.3" opacity="0.58" />
+
+    <!-- Right circle around (374.4, 298.8) — 3 sketchy organic loops -->
+    <path d="M 368.0 287.2 C 377.5 283.5, 388.2 290.0, 387.5 300.0 C 386.8 309.5, 377.2 314.2, 368.5 310.5 C 360.2 307.0, 359.5 295.5, 366.5 288.5 C 370.2 285.0, 375.5 284.5, 379.5 286.2"
+          stroke-width="3.0" opacity="0.95" />
+    <path d="M 382.0 289.5 C 389.0 295.5, 388.5 306.5, 380.8 311.2 C 373.0 315.8, 362.8 311.2, 361.5 301.8 C 360.2 292.2, 368.8 284.8, 378.2 286.8 C 383.0 287.8, 386.0 291.2, 387.2 295.8"
+          stroke-width="2.0" opacity="0.76" />
+    <path d="M 363.2 294.5 C 364.8 285.8, 375.5 283.0, 383.0 288.8 C 389.8 294.2, 387.5 307.5, 376.8 311.0 C 367.8 313.8, 360.2 305.5, 364.2 295.2"
+          stroke-width="1.3" opacity="0.58" />
+  </g>
+
+  <!-- ==================== 5. DOUBLE-OUTLINED LIGHTNING BOLT (S) WITH CHALK TEXTURE ==================== -->
+  <g fill="none" stroke-linejoin="miter" stroke-miterlimit="8" stroke-linecap="round">
+    <!-- Outer primary contour -->
+    <polygon points="259.1,185.4 280.7,212.1 247.2,251.2 321.9,283.8 214.8,409.0 181.8,396.2 278.7,290.2 207.6,255.5"
+             stroke="#ffffff" stroke-width="3.9" opacity="0.96" />
+    <!-- Outer chalk corner overshoots & tight sketch reinforcement (overlapping the stroke, preserving the dark gap) -->
+    <path d="M 258.5 186.1 L 261.0 183.1 M 278.8 209.8 L 282.4 214.2 M 248.6 249.6 L 245.5 253.0 M 319.2 282.6 L 323.5 284.5 M 216.2 407.4 L 213.4 410.6 M 183.8 397.0 L 180.0 395.5 M 276.8 292.3 L 280.2 288.6 M 209.6 256.5 L 205.8 254.6"
+          stroke="#ffffff" stroke-width="1.5" opacity="0.72" />
+    <path d="M 259.1 185.4 C 266.8 194.2, 273.5 203.0, 280.7 212.1 C 269.2 225.2, 258.5 238.4, 247.2 251.2 C 272.0 262.4, 297.2 272.8, 321.9 283.8 C 285.8 325.4, 250.5 367.5, 214.8 409.0 C 203.8 404.6, 192.6 400.6, 181.8 396.2 C 214.2 361.0, 246.2 325.4, 278.7 290.2 C 254.8 278.8, 231.4 267.0, 207.6 255.5 C 224.8 232.0, 242.0 208.8, 259.1 185.4 Z"
+          stroke="#ffffff" stroke-width="1.6" opacity="0.62" />
+
+    <!-- Inner parallel contour (clean dark separation channel + hollow core) -->
+    <polygon points="259.3,196.9 271.5,212.0 235.6,253.9 310.3,286.6 212.8,400.5 194.1,393.2 290.3,288.0 218.3,252.7"
+             stroke="#f7f7f7" stroke-width="2.7" opacity="0.93" />
+    <path d="M 259.3 196.9 C 263.5 202.0, 267.4 207.1, 271.5 212.0 C 259.4 226.1, 247.8 239.9, 235.6 253.9 C 260.4 265.0, 285.6 275.5, 310.3 286.6 C 277.6 324.4, 245.4 362.8, 212.8 400.5 C 206.5 398.0, 200.2 395.6, 194.1 393.2 C 226.3 358.2, 258.1 323.0, 290.3 288.0 C 266.2 276.4, 242.4 264.4, 218.3 252.7 C 232.1 234.0, 245.6 215.5, 259.3 196.9 Z"
+          stroke="#ffffff" stroke-width="1.2" opacity="0.54" />
+  </g>
+
+  <!-- ==================== 6. SKETCHY MULTI-STROKE SPARKS ==================== -->
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Top apex sparks (compact chalk bursts matching docky.png) -->
+    <path d="M 254.6 69.5 C 256.4 67.6, 258.5 69.8, 257.0 72.4 C 255.8 73.6, 253.8 72.0, 254.6 69.5 Z"
+          fill="#ffffff" stroke-width="0.9" opacity="0.94" />
+
+    <!-- Left chalk tuft -->
+    <path d="M 232.8 97.5 C 234.5 101.8, 236.2 105.8, 237.6 109.5" stroke-width="3.2" opacity="0.92" />
+    <path d="M 237.8 94.5 C 239.2 99.2, 240.4 104.2, 241.2 108.8" stroke-width="2.4" opacity="0.78" />
+    <path d="M 231.0 100.5 L 235.6 110.2" stroke-width="1.5" opacity="0.56" />
+
+    <!-- Center vertical tuft above vertical axis -->
+    <path d="M 251.8 93.8 C 252.8 98.2, 253.8 102.2, 254.5 106.0" stroke-width="2.8" opacity="0.88" />
+    <path d="M 255.8 90.0 C 256.2 95.0, 256.4 100.2, 256.6 105.2" stroke-width="3.2" opacity="0.94" />
+    <path d="M 258.0 93.5 L 257.8 103.5" stroke-width="1.5" opacity="0.60" />
+
+    <!-- Right short slanted tick -->
+    <path d="M 283.2 88.8 L 278.0 96.8" stroke-width="2.9" opacity="0.90" />
+    <path d="M 284.8 91.0 L 280.2 97.6" stroke-width="1.5" opacity="0.58" />
+
+    <!-- Under-cursor sparks -->
+    <!-- Upper-left compact double dash -->
+    <path d="M 290.8 178.0 L 300.2 175.8" stroke-width="2.8" opacity="0.92" />
+    <path d="M 292.5 182.2 L 301.2 179.8" stroke-width="2.1" opacity="0.76" />
+    <path d="M 291.0 180.0 L 299.0 177.6" stroke-width="1.2" opacity="0.50" />
+
+    <!-- Tiny dot -->
+    <circle cx="313.8" cy="184.5" r="1.4" fill="#ffffff" stroke="none" opacity="0.86" />
+
+    <!-- Lower-right slanted chalk tick -->
+    <path d="M 316.5 198.8 L 310.5 211.5" stroke-width="2.9" opacity="0.92" />
+    <path d="M 314.5 200.5 L 309.2 212.2" stroke-width="1.5" opacity="0.58" />
+  </g>
+
+  <!-- ==================== 7. RAZOR-SHARP SOLID WHITE CURSOR ARROW ==================== -->
+  <polygon points="378.1,124.4 302.4,168.3 337.9,174.7 351.8,212.7" fill="#ffffff" />
+</svg>

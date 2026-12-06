@@ -6,6 +6,7 @@ pub mod layout;
 pub mod menu;
 pub mod render;
 pub mod snappy;
+pub mod systemd;
 pub mod text;
 pub mod watcher;
 pub mod wayland;

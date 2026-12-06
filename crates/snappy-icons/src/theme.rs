@@ -478,6 +478,7 @@ impl IconThemeResolver {
     }
 
     fn collect_theme_chain(&self) -> Vec<String> {
+        const MAX_THEME_CHAIN: usize = 64;
         let mut chain = Vec::new();
         let mut visited = HashSet::new();
         let mut queue = VecDeque::new();
@@ -489,6 +490,9 @@ impl IconThemeResolver {
         }
 
         while let Some(theme_name) = queue.pop_front() {
+            if chain.len() >= MAX_THEME_CHAIN {
+                break;
+            }
             if !visited.insert(theme_name.clone()) {
                 continue;
             }
@@ -498,7 +502,9 @@ impl IconThemeResolver {
                 let index_path = base_dir.join(&theme_name).join("index.theme");
                 if let Some(index) = IndexTheme::from_file(&index_path) {
                     for parent in index.inherits {
-                        if !visited.contains(&parent) {
+                        if !visited.contains(&parent)
+                            && visited.len() + queue.len() < MAX_THEME_CHAIN
+                        {
                             queue.push_back(parent);
                         }
                     }
@@ -516,7 +522,7 @@ impl IconThemeResolver {
     fn search_in_theme(&self, theme_name: &str, stem: &str, target_px: u32) -> Option<PathBuf> {
         let svg_file = format!("{stem}.svg");
         let png_file = format!("{stem}.png");
-        let fallback_index = IndexTheme::fallback_standard();
+        let mut fallback_index: Option<IndexTheme> = None;
 
         for base_dir in &self.icon_dirs {
             let theme_dir = base_dir.join(theme_name);
@@ -525,7 +531,10 @@ impl IconThemeResolver {
             }
 
             let parsed_index = IndexTheme::from_file(&theme_dir.join("index.theme"));
-            let index_ref = parsed_index.as_ref().unwrap_or(&fallback_index);
+            let index_ref = match parsed_index.as_ref() {
+                Some(idx) => idx,
+                None => fallback_index.get_or_insert_with(IndexTheme::fallback_standard),
+            };
 
             for dir_entry in index_ref.ranked_dirs(target_px) {
                 let subdir = theme_dir.join(&dir_entry.path);
@@ -627,10 +636,12 @@ fn resolve_absolute_path(raw: &str) -> Option<PathBuf> {
 }
 
 fn strip_icon_extension(name: &str) -> (&str, bool) {
-    let lower = name.to_ascii_lowercase();
     for ext in [".svg", ".png", ".xpm"] {
-        if lower.ends_with(ext) {
-            return (&name[..name.len() - ext.len()], true);
+        if let Some(idx) = name.len().checked_sub(ext.len())
+            && name.is_char_boundary(idx)
+            && name[idx..].eq_ignore_ascii_case(ext)
+        {
+            return (&name[..idx], true);
         }
     }
     (name, false)

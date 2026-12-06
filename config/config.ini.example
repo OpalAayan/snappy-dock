@@ -121,11 +121,6 @@ IconSpacing=2
 # 0.0 = no push, 0.5 = balanced breathing room, 1.0 = preserve full gap.
 RiseSpacing=0.5
 
-# Hold time in milliseconds before the dock contracts after the cursor leaves (0–2000).
-# If AutoHideMode is enabled, keep ContractDelay < HotspotDelay so the dock
-# contracts cleanly before sliding away.
-ContractDelay=0
-
 [Icons]
 # Base icon size in logical pixels (8–256).
 # Common values: 32, 40, 48, 56, 64.

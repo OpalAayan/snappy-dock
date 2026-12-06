@@ -11,6 +11,9 @@ use snappy_core::config::FontWeight;
 use tiny_skia::PixmapMut;
 
 const LINE_HEIGHT_FACTOR: f32 = 1.35;
+/// Periodically reset `SwashCache` after this many draw/measure operations so
+/// rasterized glyph memory stays bounded over weeks of 24/7 uptime.
+const SWASH_CACHE_RESET_INTERVAL: u64 = 4096;
 
 /// Style parameters for single-line text rendering.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,6 +31,8 @@ pub struct TextStyle<'a> {
 pub struct TextEngine {
     font_system: FontSystem,
     swash_cache: SwashCache,
+    op_count: u64,
+    cache_resets: u64,
 }
 
 impl fmt::Debug for TextEngine {
@@ -48,6 +53,22 @@ impl TextEngine {
         Self {
             font_system: FontSystem::new(),
             swash_cache: SwashCache::new(),
+            op_count: 0,
+            cache_resets: 0,
+        }
+    }
+
+    /// Returns the number of times the internal `SwashCache` has been recycled.
+    pub fn cache_resets(&self) -> u64 {
+        self.cache_resets
+    }
+
+    fn record_glyph_op(&mut self) {
+        self.op_count += 1;
+        if self.op_count >= SWASH_CACHE_RESET_INTERVAL {
+            self.swash_cache = SwashCache::new();
+            self.op_count = 0;
+            self.cache_resets = self.cache_resets.saturating_add(1);
         }
     }
 
@@ -75,6 +96,7 @@ impl TextEngine {
             max_w = max_w.max(run.line_w);
             max_h = max_h.max(run.line_height);
         }
+        self.record_glyph_op();
         (max_w.max(0.0), max_h.max(line_h))
     }
 
@@ -261,6 +283,8 @@ impl TextEngine {
                 );
             }
         }
+
+        self.record_glyph_op();
 
         (
             (drawn_w_px / safe_scale).max(0.0),
@@ -563,5 +587,36 @@ mod tests {
         let _ = engine.draw_text(&mut pm, "Very Long Clipping Test", style, -25.0, -12.0, None, false, 20.0, 1.0);
         let _ = engine.draw_text(&mut pm, "Off Right Edge", style, 30.0, 12.0, None, false, 20.0, 1.5);
         let _ = engine.draw_text(&mut pm, "Far Away", style, 5000.0, 5000.0, None, false, 20.0, 1.0);
+    }
+
+    #[test]
+    fn swash_cache_resets_after_operation_bound_and_keeps_rendering() {
+        let mut engine = TextEngine::new();
+        let style = TextStyle {
+            family: "Sans",
+            weight: FontWeight::Normal,
+            font_size: 12.0,
+            color: Color::from_rgba(255, 255, 255, 255),
+        };
+        let mut pixmap = Pixmap::new(120, 24).unwrap();
+        let mut pm = pixmap.as_mut();
+
+        assert_eq!(engine.cache_resets(), 0);
+        for _ in 0..(SWASH_CACHE_RESET_INTERVAL - 1) {
+            let _ = engine.measure_line("A", "Sans", FontWeight::Normal, 12.0);
+        }
+        assert_eq!(engine.cache_resets(), 0);
+
+        let (w, _) = engine.draw_text(&mut pm, "Ready", style, 4.0, 0.0, None, false, 24.0, 1.0);
+        assert!(w > 5.0);
+        assert_eq!(engine.cache_resets(), 1);
+        assert_eq!(engine.op_count, 0);
+
+        // Rendering again after cache reset produces visible glyphs cleanly.
+        pixmap.data_mut().fill(0);
+        let mut pm2 = pixmap.as_mut();
+        let (w2, _) = engine.draw_text(&mut pm2, "Ready", style, 4.0, 0.0, None, false, 24.0, 1.0);
+        assert!(w2 > 5.0);
+        assert!(pixmap.data().as_chunks::<4>().0.iter().any(|px| px[3] > 0));
     }
 }

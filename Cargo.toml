@@ -29,7 +29,6 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 calloop = "0.14"
 calloop-wayland-source = "0.4"
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "canvas", "image", "svg", "wayland", "smol"] }
 snappy-core = { path = "crates/snappy-core" }
 snappy-wm = { path = "crates/snappy-wm" }
 snappy-icons = { path = "crates/snappy-icons" }

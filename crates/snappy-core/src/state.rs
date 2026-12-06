@@ -100,13 +100,19 @@ impl MonitorInfo {
         } else {
             1.0
         };
+        // Wayland transforms 0..=7 encode 90-degree rotations on odd values (1, 3, 5, 7);
+        // modulo 2 also handles unexpected 8+ values safely without panicking.
         let (phys_w, phys_h) = if self.transform % 2 == 1 {
             (self.height.max(0), self.width.max(0))
         } else {
             (self.width.max(0), self.height.max(0))
         };
-        let logical_w = (phys_w as f64 / effective_scale).round().max(0.0) as i32;
-        let logical_h = (phys_h as f64 / effective_scale).round().max(0.0) as i32;
+        let logical_w = (phys_w as f64 / effective_scale)
+            .round()
+            .clamp(0.0, i32::MAX as f64) as i32;
+        let logical_h = (phys_h as f64 / effective_scale)
+            .round()
+            .clamp(0.0, i32::MAX as f64) as i32;
         Rect::new(self.x, self.y, logical_w, logical_h)
     }
 }
@@ -161,22 +167,31 @@ impl DockState {
 
     /// Replaces the window, monitor, and focus state from a full `WmSnapshot`.
     ///
-    /// Special workspaces (`workspace_id < 0`) and windows with empty `class_name`
-    /// are filtered out, matching `../snappy-dock(old)/daemon/src/state.c`.
-    /// Returns `true` if the state changed.
+    /// Special workspaces (`workspace_id < 0`), windows with empty `class_name`,
+    /// and duplicate window IDs are filtered out. Returns `true` if the state changed.
     pub fn apply_snapshot(&mut self, snapshot: WmSnapshot) -> bool {
-        let mut filtered_windows: Vec<WindowInfo> = snapshot
-            .windows
-            .into_iter()
-            .filter(|w| w.workspace_id >= 0 && !w.class_name.trim().is_empty())
-            .collect();
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut filtered_windows: Vec<WindowInfo> = Vec::with_capacity(snapshot.windows.len());
+        for w in snapshot.windows {
+            if w.workspace_id < 0 || w.class_name.trim().is_empty() {
+                continue;
+            }
+            let norm_key = strip_hex_prefix(w.id.trim()).to_ascii_lowercase();
+            if !norm_key.is_empty() && !seen_ids.insert(norm_key) {
+                continue;
+            }
+            filtered_windows.push(w);
+        }
 
-        let active_id = snapshot.active_window_id.map(|id| normalize_window_id(&id));
+        let active_id = snapshot
+            .active_window_id
+            .as_deref()
+            .and_then(normalize_nonempty_window_id);
 
         for w in &mut filtered_windows {
             w.active = active_id
                 .as_deref()
-                .is_some_and(|aid| !aid.is_empty() && window_ids_match(&w.id, aid));
+                .is_some_and(|aid| window_ids_match(&w.id, aid));
         }
 
         let changed = self.windows != filtered_windows
@@ -203,11 +218,7 @@ impl DockState {
                 self.windows.len() != before
             }
             WmEvent::ActiveWindowChanged { id } => {
-                let normalized = if id.is_empty() || id == "," {
-                    None
-                } else {
-                    Some(normalize_window_id(id))
-                };
+                let normalized = normalize_nonempty_window_id(id);
 
                 let mut changed = self.active_window_id != normalized;
                 self.active_window_id = normalized;
@@ -225,16 +236,14 @@ impl DockState {
                 changed
             }
             WmEvent::WindowMovedWorkspace { id, workspace_id } => {
+                let mut changed = false;
                 for w in &mut self.windows {
-                    if window_ids_match(&w.id, id) {
-                        if w.workspace_id != *workspace_id {
-                            w.workspace_id = *workspace_id;
-                            return true;
-                        }
-                        return false;
+                    if window_ids_match(&w.id, id) && w.workspace_id != *workspace_id {
+                        w.workspace_id = *workspace_id;
+                        changed = true;
                     }
                 }
-                false
+                changed
             }
             WmEvent::WorkspaceChanged { workspace_id } => {
                 if self.active_workspace_id == Some(*workspace_id) {
@@ -251,28 +260,24 @@ impl DockState {
                 true
             }
             WmEvent::WindowFloatingChanged { id, floating } => {
+                let mut changed = false;
                 for w in &mut self.windows {
-                    if window_ids_match(&w.id, id) {
-                        if w.floating != *floating {
-                            w.floating = *floating;
-                            return true;
-                        }
-                        return false;
+                    if window_ids_match(&w.id, id) && w.floating != *floating {
+                        w.floating = *floating;
+                        changed = true;
                     }
                 }
-                false
+                changed
             }
             WmEvent::WindowTitleChanged { id, title } => {
+                let mut changed = false;
                 for w in &mut self.windows {
-                    if window_ids_match(&w.id, id) {
-                        if w.title != *title {
-                            w.title = title.clone();
-                            return true;
-                        }
-                        return false;
+                    if window_ids_match(&w.id, id) && w.title != *title {
+                        w.title = title.clone();
+                        changed = true;
                     }
                 }
-                false
+                changed
             }
             WmEvent::FocusedMonitorChanged {
                 monitor,
@@ -327,7 +332,6 @@ impl DockState {
         }
 
         let mut items = Vec::with_capacity(self.pinned.len() + unpinned_order.len());
-        let mut seen_pinned = Vec::with_capacity(self.pinned.len());
 
         for entry in &self.pinned {
             let key = entry.class_name.to_ascii_lowercase();
@@ -357,7 +361,6 @@ impl DockState {
                 is_active,
                 instances,
             });
-            seen_pinned.push(key);
         }
 
         for key in unpinned_order {
@@ -562,6 +565,14 @@ fn strip_hex_prefix(id: &str) -> &str {
     id.strip_prefix("0x")
         .or_else(|| id.strip_prefix("0X"))
         .unwrap_or(id)
+}
+
+fn normalize_nonempty_window_id(id: &str) -> Option<String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() || trimmed == "," || strip_hex_prefix(trimmed).is_empty() {
+        return None;
+    }
+    Some(normalize_window_id(trimmed))
 }
 
 fn normalize_window_id(id: &str) -> String {
@@ -828,5 +839,78 @@ mod tests {
         mon.transform = 0;
         mon.scale = 0.0;
         assert_eq!(mon.logical_rect(), Rect::new(100, 50, 1920, 1200));
+
+        // Negative, NaN, and Inf scales fall back safely to 1.0; negative coords preserved.
+        mon.x = -1920;
+        mon.y = -1080;
+        for bad_scale in [-1.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            mon.scale = bad_scale;
+            assert_eq!(mon.logical_rect(), Rect::new(-1920, -1080, 1920, 1200));
+        }
+
+        // All Wayland transforms 0..=7 plus out-of-range 8+ never panic.
+        mon.scale = 1.0;
+        for t in 0..=9 {
+            mon.transform = t;
+            let r = mon.logical_rect();
+            if t % 2 == 1 {
+                assert_eq!(r, Rect::new(-1920, -1080, 1200, 1920));
+            } else {
+                assert_eq!(r, Rect::new(-1920, -1080, 1920, 1200));
+            }
+        }
+        mon.transform = u32::MAX;
+        assert_eq!(mon.logical_rect(), Rect::new(-1920, -1080, 1200, 1920));
+    }
+
+    #[test]
+    fn negative_monitor_overlap_and_duplicate_window_ids() {
+        let mut state = DockState::new();
+        let mut left_win = make_window("0xAA", "Firefox", "Left", 1);
+        left_win.monitor = "DP-2".to_string();
+        left_win.x = -1920;
+        left_win.y = -60;
+        left_win.w = 1920;
+        left_win.h = 1080;
+
+        // Duplicate window ID in snapshot ("aa" vs "0xAA") is deduplicated.
+        let dup_win = make_window("aa", "firefox", "Duplicate", 1);
+        state.apply_snapshot(WmSnapshot {
+            windows: vec![left_win, dup_win],
+            monitors: vec![MonitorInfo {
+                id: 1,
+                name: "DP-2".to_string(),
+                x: -1920,
+                y: -60,
+                width: 1920,
+                height: 1080,
+                scale: 1.0,
+                transform: 0,
+                active_workspace_id: 1,
+                focused: true,
+            }],
+            active_window_id: Some("0Xaa".to_string()),
+            active_workspace_id: Some(1),
+            active_monitor: Some("DP-2".to_string()),
+        });
+        assert_eq!(state.windows.len(), 1);
+        assert!(state.windows[0].active);
+        assert_eq!(state.instance_count("FIREFOX"), 1);
+
+        // Negative-coordinate overlap detection on left/above monitor, no false positive on primary.
+        let left_dock = Rect::new(-1200, 960, 480, 60);
+        let primary_dock = Rect::new(0, 1020, 480, 60);
+        assert!(state.any_window_overlaps("DP-2", 1, &left_dock));
+        assert!(!state.any_window_overlaps("DP-2", 1, &primary_dock));
+
+        // Blank / "0x" / "," active window IDs normalize to None cleanly.
+        assert!(state.apply_event(&WmEvent::ActiveWindowChanged {
+            id: "0x".to_string()
+        }));
+        assert_eq!(state.active_window_id, None);
+        assert!(!state.windows[0].active);
+        assert!(!state.apply_event(&WmEvent::ActiveWindowChanged {
+            id: ",".to_string()
+        }));
     }
 }

@@ -325,24 +325,6 @@ impl AutoHideController {
         }
     }
 
-    /// Called when Snappy `ContractDelay` finishes so AutoHide can schedule post-leave hide
-    /// if the pointer is still away (`Dock.qml` `_snappyContractTimer` coordination).
-    pub fn on_contract_finished(&mut self, hide_delay_ms: u32) -> AutoHideReaction {
-        if self.mode.is_enabled()
-            && !self.menu_open
-            && !self.hovered
-            && self.should_hide_when_unhovered()
-            && !self.target_hidden
-        {
-            AutoHideReaction {
-                schedule_hide_ms: Some(hide_delay_ms),
-                ..Default::default()
-            }
-        } else {
-            AutoHideReaction::default()
-        }
-    }
-
     /// Called when the `HotspotDelay` hide timer expires.
     pub fn on_hide_timeout(&mut self) -> AutoHideReaction {
         if self.mode.is_enabled()
@@ -513,6 +495,8 @@ mod tests {
         assert!(!ctrl.is_settled_hidden());
         assert!(ctrl.allows_interaction());
         let expanded = ctrl.effective_input_rect(Position::Bottom, &layout, snappy_rect);
+        assert_eq!(expanded.x, snappy_rect.x);
+        assert_eq!(expanded.width, snappy_rect.width);
         assert_eq!(
             expanded.y + expanded.height,
             layout.surface_height as i32
@@ -532,9 +516,8 @@ mod tests {
         assert!(reenter.cancel_hide);
         assert!(!ctrl.target_hidden());
 
-        // ContractDelay finishing when unhovered schedules post-leave HotspotDelay hide.
+        // Leaving while unhovered schedules post-leave HotspotDelay hide.
         assert_eq!(ctrl.on_pointer_leave(300).schedule_hide_ms, Some(300));
-        assert_eq!(ctrl.on_contract_finished(300).schedule_hide_ms, Some(300));
 
         // Config reload while already Always and unhovered+revealed re-schedules startup hide
         // because reconfigure_all() cancels existing timers.
@@ -604,6 +587,16 @@ mod tests {
             assert!(
                 hotspot.width == EDGE_TRIGGER_SIZE || hotspot.height == EDGE_TRIGGER_SIZE
             );
+            match pos {
+                Position::Bottom | Position::Top => {
+                    assert_eq!(hotspot.x, layout.pill_rect.x);
+                    assert_eq!(hotspot.width, layout.pill_rect.width);
+                }
+                Position::Left | Position::Right => {
+                    assert_eq!(hotspot.y, layout.pill_rect.y);
+                    assert_eq!(hotspot.height, layout.pill_rect.height);
+                }
+            }
         }
     }
 
@@ -614,7 +607,6 @@ mod tests {
         assert!(dodge.is_menu_open());
         // While menu is open, leaving, overlap, and timeout do not hide.
         assert_eq!(dodge.on_pointer_leave(300), AutoHideReaction::default());
-        assert_eq!(dodge.on_contract_finished(300), AutoHideReaction::default());
         assert_eq!(dodge.set_overlapping(true), AutoHideReaction::default());
         assert_eq!(dodge.on_hide_timeout(), AutoHideReaction::default());
         assert!(!dodge.target_hidden());
@@ -634,5 +626,34 @@ mod tests {
         assert!(never.toggle_visibility().needs_redraw);
         settle(&mut never);
         assert!(!never.is_settled_hidden());
+    }
+
+    #[test]
+    fn pointer_leave_mid_autohide_slide_schedules_rehide_cleanly() {
+        let mut ctrl = AutoHideController::new(AutoHideMode::Always);
+        assert!(ctrl.on_hide_timeout().needs_redraw);
+        settle(&mut ctrl);
+        assert!(ctrl.is_settled_hidden());
+
+        // Bump edge hotspot -> begins sliding in.
+        assert!(ctrl.on_pointer_enter().needs_redraw);
+        for _ in 0..4 {
+            assert!(ctrl.step(1.0 / 60.0));
+        }
+        let mid_progress = ctrl.progress();
+        assert!(mid_progress > 0.05 && mid_progress < 0.95);
+
+        // Pointer leaves mid-slide -> schedules HotspotDelay without snapping.
+        let leave = ctrl.on_pointer_leave(300);
+        assert_eq!(leave.schedule_hide_ms, Some(300));
+        assert!(!ctrl.target_hidden());
+
+        // Slide-in finishes while timer is pending, then timeout slides dock back off-edge.
+        settle(&mut ctrl);
+        assert!(!ctrl.is_settled_hidden());
+        assert!(ctrl.on_hide_timeout().needs_redraw);
+        assert!(ctrl.target_hidden());
+        settle(&mut ctrl);
+        assert!(ctrl.is_settled_hidden());
     }
 }

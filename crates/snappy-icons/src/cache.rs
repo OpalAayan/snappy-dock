@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,6 +12,69 @@ use snappy_core::config::DockConfig;
 
 use crate::desktop::DesktopResolver;
 use crate::theme::IconThemeResolver;
+
+/// Maximum number of rasterized `(path, target_px)` entries kept in [`IconCache`].
+pub const MAX_PATH_CACHE: usize = 256;
+/// Maximum number of resolved `(class_name, target_px)` entries kept in [`IconCache`].
+pub const MAX_CLASS_CACHE: usize = 512;
+/// Maximum number of resolved `(icon_name_or_path, target_px)` entries kept in [`IconCache`].
+pub const MAX_NAME_CACHE: usize = 512;
+
+#[derive(Debug, Clone)]
+struct BoundedLru<K, V> {
+    entries: HashMap<K, (V, u64)>,
+    max_cap: usize,
+    clock: u64,
+}
+
+impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
+    fn new(max_cap: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            max_cap,
+            clock: 0,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.clock = 0;
+    }
+
+    fn get(&mut self, key: &K) -> Option<&V> {
+        let entry = self.entries.get_mut(key)?;
+        self.clock = self.clock.saturating_add(1);
+        entry.1 = self.clock;
+        Some(&entry.0)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if self.max_cap == 0 {
+            return;
+        }
+        self.clock = self.clock.saturating_add(1);
+        if let Some(slot) = self.entries.get_mut(&key) {
+            *slot = (value, self.clock);
+            return;
+        }
+        while self.entries.len() >= self.max_cap {
+            let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, tick))| *tick)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.entries.remove(&oldest_key);
+        }
+        self.entries.insert(key, (value, self.clock));
+    }
+}
 
 /// Supported on-disk icon file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,14 +92,15 @@ pub struct CachedIcon {
     pub pixmap: Arc<tiny_skia::Pixmap>,
 }
 
-/// Resolves and rasterizes icons once per `(path, target_px)` and caches them in memory.
+/// Resolves and rasterizes icons once per `(path, target_px)` and caches them in
+/// bounded LRU maps in memory.
 #[derive(Debug)]
 pub struct IconCache {
     desktop: DesktopResolver,
     theme: IconThemeResolver,
-    path_cache: HashMap<(PathBuf, u32), CachedIcon>,
-    class_cache: HashMap<(String, u32), Option<CachedIcon>>,
-    name_cache: HashMap<(String, u32), Option<CachedIcon>>,
+    path_cache: BoundedLru<(PathBuf, u32), CachedIcon>,
+    class_cache: BoundedLru<(String, u32), Option<CachedIcon>>,
+    name_cache: BoundedLru<(String, u32), Option<CachedIcon>>,
     rasterize_count: usize,
 }
 
@@ -48,16 +113,48 @@ impl IconCache {
         )
     }
 
-    /// Creates an `IconCache` from explicit desktop and theme resolvers.
+    /// Creates an `IconCache` from explicit desktop and theme resolvers with default bounds.
     pub fn new(desktop: DesktopResolver, theme: IconThemeResolver) -> Self {
+        Self::with_capacities(
+            desktop,
+            theme,
+            MAX_PATH_CACHE,
+            MAX_CLASS_CACHE,
+            MAX_NAME_CACHE,
+        )
+    }
+
+    /// Creates an `IconCache` with explicit maximum capacities for each internal cache.
+    pub fn with_capacities(
+        desktop: DesktopResolver,
+        theme: IconThemeResolver,
+        path_cap: usize,
+        class_cap: usize,
+        name_cap: usize,
+    ) -> Self {
         Self {
             desktop,
             theme,
-            path_cache: HashMap::new(),
-            class_cache: HashMap::new(),
-            name_cache: HashMap::new(),
+            path_cache: BoundedLru::new(path_cap),
+            class_cache: BoundedLru::new(class_cap),
+            name_cache: BoundedLru::new(name_cap),
             rasterize_count: 0,
         }
+    }
+
+    /// Returns the number of cached `(path, target_px)` pixmap entries.
+    pub fn path_cache_len(&self) -> usize {
+        self.path_cache.len()
+    }
+
+    /// Returns the number of cached `(class_name, target_px)` entries.
+    pub fn class_cache_len(&self) -> usize {
+        self.class_cache.len()
+    }
+
+    /// Returns the number of cached `(icon_name, target_px)` entries.
+    pub fn name_cache_len(&self) -> usize {
+        self.name_cache.len()
     }
 
     /// Computes the physical pixel size to rasterize icons at for maximum crispness.
@@ -511,5 +608,65 @@ mod tests {
         let after_clear = cache.get_for_class("MyBrowser", 64).unwrap();
         assert_eq!(after_clear.format, IconFormat::Svg);
         assert_eq!(cache.rasterize_count(), 4);
+    }
+
+    #[test]
+    fn lru_eviction_enforces_cache_bounds_and_keeps_hot_entries() {
+        let tmp = TempDir::new("bounded_lru");
+        let apps_dir = tmp.path.join("applications");
+        let icons_dir = tmp.path.join("icons");
+        let hicolor_svg_dir = icons_dir.join("hicolor/scalable/apps");
+        fs::create_dir_all(&apps_dir).unwrap();
+        fs::create_dir_all(&hicolor_svg_dir).unwrap();
+
+        fs::write(
+            icons_dir.join("hicolor/index.theme"),
+            "[Icon Theme]\nDirectories=scalable/apps\n\n[scalable/apps]\nSize=128\nMinSize=1\nMaxSize=512\nType=Scalable\nContext=Applications\n",
+        )
+        .unwrap();
+
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#3366ff"/></svg>"##;
+        for name in ["app-a", "app-b", "app-c", "app-d"] {
+            fs::write(hicolor_svg_dir.join(format!("{name}.svg")), svg).unwrap();
+        }
+
+        let desktop = DesktopResolver::with_dirs(vec![apps_dir], BTreeMap::new(), String::new());
+        let theme = IconThemeResolver::with_dirs(
+            vec![icons_dir],
+            Vec::new(),
+            String::new(),
+            String::new(),
+        );
+        let mut cache = IconCache::with_capacities(desktop, theme, 2, 3, 2);
+
+        // Insert app-a, then app-b; touch app-a so app-b becomes LRU.
+        let a1 = cache.get_for_class("app-a", 32).unwrap();
+        let _b1 = cache.get_for_class("app-b", 32).unwrap();
+        assert_eq!(cache.path_cache_len(), 2);
+        assert_eq!(cache.class_cache_len(), 2);
+        let _a_hit = cache.get_for_class("app-a", 32).unwrap();
+        assert_eq!(cache.rasterize_count(), 2);
+
+        // Inserting app-c evicts app-b (LRU) from path_cache (cap=2), keeping app-a hot.
+        let _c1 = cache.get_for_class("app-c", 32).unwrap();
+        assert_eq!(cache.path_cache_len(), 2);
+        assert_eq!(cache.class_cache_len(), 3);
+        assert_eq!(cache.rasterize_count(), 3);
+
+        // Touching app-a must still be a zero-rasterize hit in both class_cache and path_cache.
+        let a2 = cache.get_for_class("app-a", 32).unwrap();
+        assert!(Arc::ptr_eq(&a1.pixmap, &a2.pixmap));
+        assert_eq!(cache.rasterize_count(), 3);
+
+        // Adding a 4th class enforces class_cache cap=3 and path_cache cap=2.
+        let _d1 = cache.get_for_class("app-d", 32).unwrap();
+        assert_eq!(cache.path_cache_len(), 2);
+        assert_eq!(cache.class_cache_len(), 3);
+
+        // Name cache also stays bounded at cap=2 across many queries.
+        for name in ["app-a", "app-b", "app-c", "app-d"] {
+            let _ = cache.get_by_name(name, 32);
+        }
+        assert_eq!(cache.name_cache_len(), 2);
     }
 }
