@@ -26,6 +26,7 @@ pub fn build_and_present(app: &gtk4::Application) {
         .decorated(false)
         .build();
     window.set_size_request(680, 520);
+    window.set_icon_name(Some("dev.snappydock.settings"));
     window.add_css_class("app-window");
 
     // Apply initial CSS theme stylesheet
@@ -41,17 +42,9 @@ pub fn build_and_present(app: &gtk4::Application) {
     }
 
     // ── Left Sidebar ──────────────────────────────────────────────────────
-    let brand_icon = UiIcon::Bolt.image(18, p.on_primary);
-    let brand_badge = gtk4::CenterBox::new();
-    brand_badge.add_css_class("brand-badge");
-    brand_badge.set_size_request(34, 34);
-    brand_badge.set_halign(gtk4::Align::Start);
-    brand_badge.set_valign(gtk4::Align::Center);
-    brand_badge.set_hexpand(false);
-    brand_badge.set_vexpand(false);
-    brand_icon.set_halign(gtk4::Align::Center);
-    brand_icon.set_valign(gtk4::Align::Center);
-    brand_badge.set_center_widget(Some(&brand_icon));
+    let brand_logo = crate::icons::app_logo_widget(36);
+    brand_logo.set_halign(gtk4::Align::Start);
+    brand_logo.set_valign(gtk4::Align::Center);
 
     let brand_title = gtk4::Label::new(Some("Snappy Dock"));
     brand_title.set_xalign(0.0);
@@ -73,7 +66,7 @@ pub fn build_and_present(app: &gtk4::Application) {
     brand_row.set_margin_bottom(14);
     brand_row.set_margin_start(16);
     brand_row.set_margin_end(16);
-    brand_row.append(&brand_badge);
+    brand_row.append(&brand_logo);
     brand_row.append(&brand_text);
 
     let brand_handle = gtk4::WindowHandle::new();
@@ -363,7 +356,6 @@ pub fn build_and_present(app: &gtk4::Application) {
         let apply_icon = apply_icon;
         let apply_lbl = apply_lbl;
         let close_icon = close_icon;
-        let brand_icon = brand_icon;
         let status_dot = status_dot;
         let status_title = status_title;
         let status_sub = status_sub;
@@ -391,7 +383,6 @@ pub fn build_and_present(app: &gtk4::Application) {
             if scope.intersects(ChangeScope::THEME_MODE) {
                 css.load_from_string(&build_css(dark_mode));
                 live_switch.set_palette(pal);
-                UiIcon::Bolt.apply_to(&brand_icon, pal.on_primary);
                 UiIcon::Reset.apply_to(&reset_icon, pal.text_secondary);
                 UiIcon::Close.apply_to(&close_icon, pal.text_secondary);
                 if dark_mode {

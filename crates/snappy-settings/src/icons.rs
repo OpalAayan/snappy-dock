@@ -84,11 +84,12 @@ use snappy_icons::IconCache;
 use snappy_icons::cache::rasterize_svg;
 
 const UI_RASTER_PX: u32 = 32;
+const APP_LOGO_SVG: &[u8] = include_bytes!("../../../assets/logo.svg");
+const APP_LOGO_RASTER_PX: u32 = 128;
 
 /// Built-in crisp symbolic vector icons used across navigation, cards, and toolbar actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UiIcon {
-    Bolt,
     Layout,
     Motion,
     Palette,
@@ -119,7 +120,6 @@ impl UiIcon {
     /// Returns raw white `#ffffff` SVG bytes on a `24×24` viewBox.
     pub const fn bytes(self) -> &'static [u8] {
         match self {
-            Self::Bolt => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 4 14 11 14 10 22 20 10 13 10 13 2"/></svg>"##,
             Self::Layout => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 15h18"/><path d="M9 15v6"/></svg>"##,
             Self::Motion => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18c4 0 5-12 8-12s4 12 8 12"/><circle cx="12" cy="6" r="1.5" fill="#ffffff"/></svg>"##,
             Self::Palette => br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a10 10 0 1 1 10-10c0 2.2-1.8 3.5-3.5 3.5H16a2 2 0 0 0-2 2c0 1.4.8 2.5 0 3.5-.6.7-1.2 1-2 1z"/><circle cx="7.5" cy="11.5" r="1" fill="#ffffff"/><circle cx="10.5" cy="7.5" r="1" fill="#ffffff"/><circle cx="15.5" cy="7.5" r="1" fill="#ffffff"/></svg>"##,
@@ -216,10 +216,35 @@ impl UiIcon {
 struct UiIconCache {
     masks: HashMap<UiIcon, Rc<Vec<u8>>>,
     tinted: HashMap<(UiIcon, u32), gdk::Texture>,
+    logo: Option<Option<gdk::Texture>>,
 }
 
 thread_local! {
     static UI_ICON_CACHE: RefCell<UiIconCache> = RefCell::new(UiIconCache::default());
+}
+
+/// Rasterizes the embedded `assets/logo.svg` once at HiDPI resolution and returns a `FixedIconWidget`.
+pub fn app_logo_widget(size: i32) -> FixedIconWidget {
+    let tex = UI_ICON_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some(ref cached) = cache.logo {
+            return cached.clone();
+        }
+        let built = rasterize_svg(APP_LOGO_SVG, APP_LOGO_RASTER_PX).map(|pix| {
+            let bytes = glib::Bytes::from_owned(pix.data().to_vec());
+            gdk::MemoryTexture::new(
+                pix.width() as i32,
+                pix.height() as i32,
+                gdk::MemoryFormat::R8g8b8a8Premultiplied,
+                &bytes,
+                (pix.width() * 4) as usize,
+            )
+            .upcast::<gdk::Texture>()
+        });
+        cache.logo = Some(built.clone());
+        built
+    });
+    FixedIconWidget::new(size, tex)
 }
 
 /// Application icon metadata rendered inside GPU canvas previews and the pinned shelf.
@@ -517,5 +542,20 @@ impl AppIconLoader {
     pub fn cached_for_icon_name(&self, icon_name: &str) -> Option<&gdk::Texture> {
         let key = icon_name_key(icon_name);
         self.textures.get(&key).and_then(|opt| opt.as_ref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_logo_svg_rasterizes_cleanly() {
+        let pix = rasterize_svg(APP_LOGO_SVG, APP_LOGO_RASTER_PX)
+            .expect("assets/logo.svg should rasterize cleanly");
+        assert_eq!(pix.width(), APP_LOGO_RASTER_PX);
+        assert_eq!(pix.height(), APP_LOGO_RASTER_PX);
+        let has_opaque = pix.data().iter().skip(3).step_by(4).any(|&a| a > 0);
+        assert!(has_opaque, "assets/logo.svg must render non-empty pixels");
     }
 }

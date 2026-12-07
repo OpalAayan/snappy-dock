@@ -15,12 +15,14 @@ BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share
 APP_DATADIR ?= $(DATADIR)/snappy-dock
 APPSDIR ?= $(DATADIR)/applications
+ICONDIR ?= $(DATADIR)/icons/hicolor/scalable/apps
 
 TARGET_DIR ?= target
 RELEASE_BIN := $(TARGET_DIR)/release/$(BIN_NAME)
 RELEASE_SETTINGS_BIN := $(TARGET_DIR)/release/$(SETTINGS_BIN_NAME)
 CONFIG_EXAMPLE := config/config.ini.example
 DESKTOP_FILE := config/dev.snappydock.settings.desktop
+APP_ICON := assets/logo.svg
 
 # Run a Cargo subcommand safely even when invoked under sudo/doas/su.
 # - Under sudo/doas/su: drops privileges to the invoking user (or Cargo.toml owner),
@@ -141,6 +143,7 @@ install:
 	$(call check_writable,$(DESTDIR)$(BINDIR),install)
 	$(call check_writable,$(DESTDIR)$(APP_DATADIR),install)
 	$(call check_writable,$(DESTDIR)$(APPSDIR),install)
+	$(call check_writable,$(DESTDIR)$(ICONDIR),install)
 	@$(MAKE) --no-print-directory build
 	@if [ ! -f "$(RELEASE_BIN)" ] || [ ! -f "$(RELEASE_SETTINGS_BIN)" ]; then \
 		echo "Error: expected binaries ('$(RELEASE_BIN)' and '$(RELEASE_SETTINGS_BIN)') were not produced." >&2; \
@@ -154,14 +157,20 @@ install:
 	@echo "Installing example config to $(DESTDIR)$(APP_DATADIR)..."
 	install -d "$(DESTDIR)$(APP_DATADIR)"
 	install -m 644 "$(CONFIG_EXAMPLE)" "$(DESTDIR)$(APP_DATADIR)/config.ini.example"
-	@echo "Installing desktop entry to $(DESTDIR)$(APPSDIR)..."
-	install -d "$(DESTDIR)$(APPSDIR)"
+	@echo "Installing desktop entry and icon to $(DESTDIR)$(APPSDIR) and $(DESTDIR)$(ICONDIR)..."
+	install -d "$(DESTDIR)$(APPSDIR)" "$(DESTDIR)$(ICONDIR)"
 	install -m 644 "$(DESKTOP_FILE)" "$(DESTDIR)$(APPSDIR)/dev.snappydock.settings.desktop"
+	install -m 644 "$(APP_ICON)" "$(DESTDIR)$(ICONDIR)/dev.snappydock.settings.svg"
+	@if [ -z "$(DESTDIR)" ]; then \
+		command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t "$(DATADIR)/icons/hicolor" 2>/dev/null || true; \
+		command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$(APPSDIR)" 2>/dev/null || true; \
+	fi
 	@echo ""
 	@echo "Installation complete!"
 	@echo "  Binaries: $(DESTDIR)$(BINDIR)/$(BIN_NAME), $(DESTDIR)$(BINDIR)/$(SETTINGS_BIN_NAME)"
 	@echo "  Config:   $(DESTDIR)$(APP_DATADIR)/config.ini.example"
 	@echo "  Desktop:  $(DESTDIR)$(APPSDIR)/dev.snappydock.settings.desktop"
+	@echo "  Icon:     $(DESTDIR)$(ICONDIR)/dev.snappydock.settings.svg"
 	@echo "You can now run '$(BIN_NAME)' or '$(BIN_NAME) --config-gui' from your terminal."
 
 install-user:
@@ -175,11 +184,17 @@ uninstall:
 	$(call check_writable,$(DESTDIR)$(BINDIR),uninstall)
 	$(call check_writable,$(DESTDIR)$(APP_DATADIR),uninstall)
 	$(call check_writable,$(DESTDIR)$(APPSDIR),uninstall)
+	$(call check_writable,$(DESTDIR)$(ICONDIR),uninstall)
 	@echo "Removing binaries from $(DESTDIR)$(BINDIR)..."
 	rm -f "$(DESTDIR)$(BINDIR)/$(BIN_NAME)" "$(DESTDIR)$(BINDIR)/$(SETTINGS_BIN_NAME)"
-	@echo "Removing shared data and desktop entry..."
+	@echo "Removing shared data, desktop entry, and icon..."
 	rm -rf "$(DESTDIR)$(APP_DATADIR)"
 	rm -f "$(DESTDIR)$(APPSDIR)/dev.snappydock.settings.desktop"
+	rm -f "$(DESTDIR)$(ICONDIR)/dev.snappydock.settings.svg"
+	@if [ -z "$(DESTDIR)" ]; then \
+		command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t "$(DATADIR)/icons/hicolor" 2>/dev/null || true; \
+		command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$(APPSDIR)" 2>/dev/null || true; \
+	fi
 	@echo ""
 	@echo "User configuration in ~/.config/snappy-dock was preserved."
 	@echo "Uninstall complete!"
