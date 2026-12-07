@@ -2,16 +2,22 @@
 //! debounce/toast timers (0% idle CPU), and scoped change notifications.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{gio, glib};
+use snappy_core::ipc::default_control_socket_path;
 
 use crate::icons::{AppIconLoader, IconRequest, PreviewIconItem};
-use crate::model::{NumericField, Page, SettingsModel, friendly_app_label};
+use crate::model::{ExternalSyncOutcome, NumericField, Page, SettingsModel, friendly_app_label};
 use crate::theme::Palette;
 
 const LIVE_APPLY_DEBOUNCE: Duration = Duration::from_millis(150);
+const EXTERNAL_SYNC_DEBOUNCE: Duration = Duration::from_millis(60);
 const TOAST_DURATION: Duration = Duration::from_millis(2200);
 
 /// Scoped invalidation flags so widgets only sync what actually changed.
@@ -45,14 +51,53 @@ pub struct AppController {
 
 type ListenerFn = Rc<dyn Fn(&AppController, ChangeScope)>;
 
+#[derive(Debug, Default, Clone, Copy)]
+struct PendingExternal {
+    config: bool,
+    pinned: bool,
+    status: bool,
+}
+
+impl PendingExternal {
+    fn merge(&mut self, other: Self) {
+        self.config |= other.config;
+        self.pinned |= other.pinned;
+        self.status |= other.status;
+    }
+
+    const fn is_empty(self) -> bool {
+        !self.config && !self.pinned && !self.status
+    }
+}
+
 struct ControllerInner {
     model: RefCell<SettingsModel>,
     icons: RefCell<AppIconLoader>,
     syncing: Cell<bool>,
     debounce_source: RefCell<Option<glib::SourceId>>,
     toast_source: RefCell<Option<glib::SourceId>>,
+    external_sync_source: RefCell<Option<glib::SourceId>>,
+    pending_external: Cell<PendingExternal>,
+    file_monitors: RefCell<Vec<gio::FileMonitor>>,
     toast: RefCell<Option<(String, bool)>>,
     listeners: RefCell<Vec<ListenerFn>>,
+}
+
+impl Drop for ControllerInner {
+    fn drop(&mut self) {
+        for monitor in self.file_monitors.borrow().iter() {
+            monitor.cancel();
+        }
+        if let Some(id) = self.debounce_source.borrow_mut().take() {
+            id.remove();
+        }
+        if let Some(id) = self.toast_source.borrow_mut().take() {
+            id.remove();
+        }
+        if let Some(id) = self.external_sync_source.borrow_mut().take() {
+            id.remove();
+        }
+    }
 }
 
 impl AppController {
@@ -68,6 +113,9 @@ impl AppController {
                 syncing: Cell::new(false),
                 debounce_source: RefCell::new(None),
                 toast_source: RefCell::new(None),
+                external_sync_source: RefCell::new(None),
+                pending_external: Cell::new(PendingExternal::default()),
+                file_monitors: RefCell::new(Vec::new()),
                 toast: RefCell::new(None),
                 listeners: RefCell::new(Vec::new()),
             }),
@@ -87,6 +135,7 @@ impl AppController {
             }
         });
 
+        controller.install_file_watchers();
         controller.preload_visible_icons();
         controller
     }
@@ -308,6 +357,15 @@ impl AppController {
     }
 
     pub fn reload_dock(&self) {
+        if let Some(id) = self.inner.external_sync_source.borrow_mut().take() {
+            id.remove();
+        }
+        let _ = self.inner.pending_external.take();
+        self.sync_external_now(PendingExternal {
+            config: true,
+            pinned: true,
+            status: false,
+        });
         let res = self.inner.model.borrow_mut().reload_dock();
         match res {
             Ok(msg) => self.set_toast(msg, false),
@@ -434,6 +492,203 @@ impl AppController {
     fn cancel_debounce(&self) {
         if let Some(source_id) = self.inner.debounce_source.borrow_mut().take() {
             source_id.remove();
+        }
+    }
+
+    fn install_file_watchers(&self) {
+        let mut dir_targets: HashMap<PathBuf, Vec<(OsString, PendingExternal)>> = HashMap::new();
+        {
+            let m = self.inner.model.borrow();
+            let mut register = |path: &PathBuf, ensure_dir: bool, flags: PendingExternal| {
+                let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+                    return;
+                };
+                let Some(name) = path.file_name() else {
+                    return;
+                };
+                if ensure_dir && !parent.exists() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if parent.exists() {
+                    dir_targets
+                        .entry(parent.to_path_buf())
+                        .or_default()
+                        .push((name.to_os_string(), flags));
+                }
+            };
+
+            if let Some(ref p) = m.config_path {
+                register(
+                    p,
+                    true,
+                    PendingExternal {
+                        config: true,
+                        pinned: false,
+                        status: true,
+                    },
+                );
+            }
+            if let Some(ref p) = m.pinned_path {
+                register(
+                    p,
+                    true,
+                    PendingExternal {
+                        config: false,
+                        pinned: true,
+                        status: true,
+                    },
+                );
+            }
+            let sock_path = default_control_socket_path();
+            register(
+                &sock_path,
+                false,
+                PendingExternal {
+                    config: false,
+                    pinned: false,
+                    status: true,
+                },
+            );
+        }
+
+        let mut monitors = Vec::with_capacity(dir_targets.len());
+        for (dir, targets) in dir_targets {
+            let gdir = gio::File::for_path(&dir);
+            match gdir.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+                Ok(mon) => {
+                    let weak = Rc::downgrade(&self.inner);
+                    mon.connect_changed(move |_, file, other_file, ev| {
+                        let is_file_write = matches!(
+                            ev,
+                            gio::FileMonitorEvent::Changed
+                                | gio::FileMonitorEvent::ChangesDoneHint
+                        );
+                        let is_dir_mutation = matches!(
+                            ev,
+                            gio::FileMonitorEvent::Created
+                                | gio::FileMonitorEvent::Deleted
+                                | gio::FileMonitorEvent::MovedIn
+                                | gio::FileMonitorEvent::MovedOut
+                                | gio::FileMonitorEvent::Renamed
+                        );
+                        if !is_file_write && !is_dir_mutation {
+                            return;
+                        }
+
+                        let name_a = file.basename();
+                        let name_b = other_file.and_then(|f| f.basename());
+                        let mut match_flags = PendingExternal::default();
+                        for (target_name, flags) in &targets {
+                            // Only poll socket status on socket lifecycle events, never on writes.
+                            if !(flags.config || flags.pinned) && !is_dir_mutation {
+                                continue;
+                            }
+                            let target = Path::new(target_name);
+                            let matched = name_a.as_deref() == Some(target)
+                                || name_b.as_deref() == Some(target);
+                            if matched {
+                                match_flags.merge(*flags);
+                            }
+                        }
+                        if match_flags.is_empty() {
+                            return;
+                        }
+
+                        let Some(inner) = weak.upgrade() else {
+                            return;
+                        };
+                        let mut p = inner.pending_external.get();
+                        p.merge(match_flags);
+                        inner.pending_external.set(p);
+                        let ctrl = AppController { inner };
+                        ctrl.schedule_external_sync();
+                    });
+                    monitors.push(mon);
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "Failed to watch config directory {} with gio::FileMonitor: {err}",
+                        dir.display()
+                    );
+                }
+            }
+        }
+        *self.inner.file_monitors.borrow_mut() = monitors;
+    }
+
+    fn schedule_external_sync(&self) {
+        if let Some(prev) = self.inner.external_sync_source.borrow_mut().take() {
+            prev.remove();
+        }
+        let weak = Rc::downgrade(&self.inner);
+        let source_id = glib::timeout_add_local_once(EXTERNAL_SYNC_DEBOUNCE, move || {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            inner.external_sync_source.borrow_mut().take();
+            let ctrl = AppController { inner };
+            let pending = ctrl.inner.pending_external.take();
+            ctrl.sync_external_now(pending);
+        });
+        *self.inner.external_sync_source.borrow_mut() = Some(source_id);
+    }
+
+    fn sync_external_now(&self, pending: PendingExternal) {
+        if pending.is_empty() {
+            return;
+        }
+        let (outcome, status_changed, need_preload) = {
+            let mut m = self.inner.model.borrow_mut();
+            let outcome = if pending.config || pending.pinned {
+                m.reconcile_external_disk(pending.config, pending.pinned)
+            } else {
+                ExternalSyncOutcome::default()
+            };
+            if outcome.icons_invalidated {
+                self.inner.icons.borrow_mut().reload_from_config(&m.config);
+            }
+            let status_changed = if pending.status {
+                let prev = m.dock_status.clone();
+                m.refresh_status();
+                m.dock_status != prev
+            } else {
+                false
+            };
+            let need_preload = outcome.pinned_updated || outcome.icons_invalidated;
+            (outcome, status_changed, need_preload)
+        };
+
+        if need_preload {
+            self.preload_visible_icons();
+        }
+
+        let mut scope: Option<ChangeScope> = None;
+        let mut add_scope = |s: ChangeScope| {
+            scope = Some(match scope {
+                Some(cur) => cur.union(s),
+                None => s,
+            });
+        };
+        if outcome.config_updated {
+            add_scope(ChangeScope::CONFIG.union(ChangeScope::HEADER));
+        }
+        if outcome.pinned_updated {
+            add_scope(ChangeScope::PINNED.union(ChangeScope::HEADER));
+        }
+        if outcome.icons_invalidated {
+            add_scope(ChangeScope::ICONS.union(ChangeScope::PINNED));
+        }
+        if status_changed {
+            add_scope(ChangeScope::STATUS);
+        }
+
+        if outcome.config_conflict_kept_local || outcome.pinned_conflict_kept_local {
+            self.set_toast("External change detected (local edits kept)", false);
+            add_scope(ChangeScope::HEADER);
+        }
+
+        if let Some(s) = scope {
+            self.notify(s);
         }
     }
 

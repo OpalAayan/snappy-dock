@@ -3,6 +3,7 @@
 //! Kept strictly free of GTK imports so all business logic, numeric bounds,
 //! preset roundtrips, and pinned list operations run cleanly under `cargo test`.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -464,6 +465,16 @@ pub fn friendly_app_label(class_name: &str) -> String {
     }
 }
 
+/// Summary of reconciling external disk changes (`config.ini` / `pinned`) into [`SettingsModel`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExternalSyncOutcome {
+    pub config_updated: bool,
+    pub pinned_updated: bool,
+    pub icons_invalidated: bool,
+    pub config_conflict_kept_local: bool,
+    pub pinned_conflict_kept_local: bool,
+}
+
 /// Complete pure-Rust state of `snappy-settings`.
 #[derive(Debug, Clone)]
 pub struct SettingsModel {
@@ -761,6 +772,138 @@ impl SettingsModel {
         self.dock_status = query_dock_status();
         Ok("Started Snappy Dock ✓")
     }
+
+    /// Reconciles externally loaded `config.ini` / `pinned` snapshots against local edits.
+    ///
+    /// - Self-writes matching `last_saved_*` are treated as no-ops (zero echo loops).
+    /// - Clean local files adopt disk state immediately (independently for config vs pinned).
+    /// - Concurrent local edits perform a 3-way merge on `[IconOverrides]` and preserve
+    ///   unsaved local changes on conflicting fields.
+    pub fn reconcile_external(
+        &mut self,
+        disk_config: Option<DockConfig>,
+        disk_pinned: Option<Vec<PinnedEntry>>,
+    ) -> ExternalSyncOutcome {
+        let mut outcome = ExternalSyncOutcome::default();
+
+        if let Some(disk) = disk_config
+            && disk != self.last_saved_config
+        {
+            if self.config == self.last_saved_config {
+                let icons_changed = disk.icon_theme != self.config.icon_theme
+                    || disk.icon_fallback != self.config.icon_fallback
+                    || disk.icon_overrides != self.config.icon_overrides
+                    || disk.icon_size != self.config.icon_size;
+                self.config = disk.clone();
+                self.last_saved_config = disk;
+                self.refresh_theme_picker_list();
+                outcome.config_updated = true;
+                if icons_changed {
+                    outcome.icons_invalidated = true;
+                }
+            } else {
+                // 3-way merge [IconOverrides] per key so CLI icon overrides merge cleanly
+                // even when other settings sliders/toggles have unsaved local edits.
+                let all_keys: BTreeSet<String> = self
+                    .last_saved_config
+                    .icon_overrides
+                    .keys()
+                    .chain(disk.icon_overrides.keys())
+                    .cloned()
+                    .collect();
+                for key in all_keys {
+                    let base_v = self.last_saved_config.icon_overrides.get(&key);
+                    let disk_v = disk.icon_overrides.get(&key);
+                    let local_v = self.config.icon_overrides.get(&key);
+                    if disk_v != base_v && local_v == base_v {
+                        match disk_v {
+                            Some(val) => {
+                                self.config.icon_overrides.insert(key, val.clone());
+                            }
+                            None => {
+                                self.config.icon_overrides.remove(&key);
+                            }
+                        }
+                        outcome.config_updated = true;
+                        outcome.icons_invalidated = true;
+                    }
+                }
+
+                let mut disk_no_ov = disk.clone();
+                disk_no_ov.icon_overrides = self.last_saved_config.icon_overrides.clone();
+                if disk_no_ov != self.last_saved_config {
+                    outcome.config_conflict_kept_local = true;
+                }
+                self.last_saved_config = disk;
+            }
+        }
+
+        if let Some(disk) = disk_pinned
+            && disk != self.last_saved_pinned
+        {
+            if self.pinned == self.last_saved_pinned {
+                self.pinned = disk.clone();
+                self.last_saved_pinned = disk;
+                outcome.pinned_updated = true;
+            } else {
+                self.last_saved_pinned = disk;
+                outcome.pinned_conflict_kept_local = true;
+            }
+        }
+
+        outcome
+    }
+
+    /// Reads `config.ini` and/or `pinned` from disk safely and reconciles external edits.
+    pub fn reconcile_external_disk(
+        &mut self,
+        check_config: bool,
+        check_pinned: bool,
+    ) -> ExternalSyncOutcome {
+        let disk_config = if check_config {
+            match self.config_path.as_deref() {
+                Some(path) => match std::fs::read_to_string(path) {
+                    Ok(contents) => {
+                        let res = DockConfig::parse_ini_str(&contents);
+                        for w in &res.warnings {
+                            tracing::warn!("External config reload warning: {w}");
+                        }
+                        Some(res.config)
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        Some(DockConfig::default())
+                    }
+                    Err(err) => {
+                        tracing::warn!("Failed to read config {}: {err}", path.display());
+                        None
+                    }
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
+
+        let disk_pinned = if check_pinned {
+            match self.pinned_path.as_deref() {
+                Some(path) => {
+                    let mut state = DockState::new();
+                    match state.load_pinned_from_path(path) {
+                        Ok(_) => Some(state.pinned),
+                        Err(err) => {
+                            tracing::warn!("Failed to read pinned {}: {err}", path.display());
+                            None
+                        }
+                    }
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+
+        self.reconcile_external(disk_config, disk_pinned)
+    }
 }
 
 pub fn query_dock_status() -> DockStatus {
@@ -918,5 +1061,119 @@ mod tests {
         );
         assert!(model.remove_icon_override("FIREFOX"));
         assert!(!model.config.icon_overrides.contains_key("firefox"));
+    }
+
+    #[test]
+    fn external_sync_ignores_self_write_echo() {
+        let cfg = DockConfig::default();
+        let pinned = vec![PinnedEntry {
+            class_name: "firefox".into(),
+            icon: "firefox".into(),
+        }];
+        let mut model = SettingsModel::for_test(cfg.clone(), pinned.clone());
+
+        let outcome = model.reconcile_external(Some(cfg), Some(pinned));
+        assert_eq!(outcome, ExternalSyncOutcome::default());
+        assert!(!model.has_unsaved_changes());
+    }
+
+    #[test]
+    fn external_sync_adopts_pinned_and_config_changes_independently() {
+        let mut model = SettingsModel::for_test(
+            DockConfig::default(),
+            vec![PinnedEntry {
+                class_name: "firefox".into(),
+                icon: "firefox".into(),
+            }],
+        );
+        // User has an unsaved local slider edit in config, while pinned is clean.
+        model.config.magnification = 1.25;
+
+        let new_disk_pinned = vec![
+            PinnedEntry {
+                class_name: "firefox".into(),
+                icon: "firefox".into(),
+            },
+            PinnedEntry {
+                class_name: "kitty".into(),
+                icon: "kitty".into(),
+            },
+        ];
+
+        let outcome = model.reconcile_external(None, Some(new_disk_pinned.clone()));
+        assert!(outcome.pinned_updated);
+        assert!(!outcome.config_updated);
+        assert!(!outcome.pinned_conflict_kept_local);
+        assert_eq!(model.pinned, new_disk_pinned);
+        assert_eq!(model.config.magnification, 1.25);
+        assert!(model.has_unsaved_changes());
+    }
+
+    #[test]
+    fn external_sync_three_way_merges_icon_overrides_without_losing_local_edits() {
+        let mut base_cfg = DockConfig::default();
+        base_cfg
+            .icon_overrides
+            .insert("kitty".into(), "terminal".into());
+
+        let mut model = SettingsModel::for_test(base_cfg.clone(), Vec::new());
+        // Local unsaved edit on a slider + a different override key.
+        model.config.icon_spacing = 6;
+        model
+            .config
+            .icon_overrides
+            .insert("code".into(), "vscode".into());
+
+        // External CLI added firefox override and removed kitty override.
+        let mut disk_cfg = base_cfg;
+        disk_cfg.icon_overrides.remove("kitty");
+        disk_cfg
+            .icon_overrides
+            .insert("firefox".into(), "firefox-nightly".into());
+
+        let outcome = model.reconcile_external(Some(disk_cfg), None);
+        assert!(outcome.config_updated);
+        assert!(outcome.icons_invalidated);
+        assert!(!outcome.config_conflict_kept_local);
+        assert_eq!(model.config.icon_spacing, 6);
+        assert_eq!(
+            model.config.icon_overrides.get("code").map(String::as_str),
+            Some("vscode")
+        );
+        assert_eq!(
+            model.config.icon_overrides.get("firefox").map(String::as_str),
+            Some("firefox-nightly")
+        );
+        assert!(!model.config.icon_overrides.contains_key("kitty"));
+        assert!(model.has_unsaved_changes());
+    }
+
+    #[test]
+    fn external_sync_preserves_unsaved_local_pinned_conflict() {
+        let initial_pinned = vec![PinnedEntry {
+            class_name: "firefox".into(),
+            icon: "firefox".into(),
+        }];
+        let mut model = SettingsModel::for_test(DockConfig::default(), initial_pinned);
+        model.pin_app("code");
+
+        let disk_pinned = vec![
+            PinnedEntry {
+                class_name: "firefox".into(),
+                icon: "firefox".into(),
+            },
+            PinnedEntry {
+                class_name: "kitty".into(),
+                icon: "kitty".into(),
+            },
+        ];
+
+        let outcome = model.reconcile_external(None, Some(disk_pinned.clone()));
+        assert!(!outcome.pinned_updated);
+        assert!(outcome.pinned_conflict_kept_local);
+        assert_eq!(model.pinned.len(), 2);
+        assert_eq!(model.pinned[1].class_name, "code");
+        assert_eq!(model.last_saved_pinned, disk_pinned);
+        assert!(model.has_unsaved_changes());
     }
 }
