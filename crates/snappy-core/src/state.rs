@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::wm_types::{WmEvent, WmSnapshot};
 
@@ -215,7 +216,16 @@ impl DockState {
             WmEvent::WindowClosed { id } => {
                 let before = self.windows.len();
                 self.windows.retain(|w| !window_ids_match(&w.id, id));
-                self.windows.len() != before
+                let mut changed = self.windows.len() != before;
+                if self
+                    .active_window_id
+                    .as_deref()
+                    .is_some_and(|aid| window_ids_match(aid, id))
+                {
+                    self.active_window_id = None;
+                    changed = true;
+                }
+                changed
             }
             WmEvent::ActiveWindowChanged { id } => {
                 let normalized = normalize_nonempty_window_id(id);
@@ -393,7 +403,7 @@ impl DockState {
         self.pinned.clear();
         for raw_line in content.lines() {
             let class_name = raw_line.trim();
-            if class_name.is_empty() || self.is_pinned(class_name) {
+            if class_name.is_empty() || class_name.starts_with('#') || self.is_pinned(class_name) {
                 continue;
             }
             self.pinned.push(PinnedEntry {
@@ -431,7 +441,9 @@ impl DockState {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("pinned");
-        let tmp_path = parent.join(format!(".{file_name}.tmp.{}", std::process::id()));
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
 
         let mut out = String::new();
         for entry in &self.pinned {
@@ -542,8 +554,12 @@ pub fn resolve_pinned_path(
     if let Some(xdg) = xdg_config_home.filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(xdg).join("snappy-dock").join("pinned"));
     }
-    home.filter(|v| !v.is_empty())
-        .map(|h| PathBuf::from(h).join(".config").join("snappy-dock").join("pinned"))
+    home.filter(|v| !v.is_empty()).map(|h| {
+        PathBuf::from(h)
+            .join(".config")
+            .join("snappy-dock")
+            .join("pinned")
+    })
 }
 
 /// Returns the default user `pinned` file path from environment variables.
@@ -768,10 +784,8 @@ mod tests {
         assert!(state.unpin("firefox"));
         assert!(!state.is_pinned("firefox"));
 
-        let temp_dir = std::env::temp_dir().join(format!(
-            "snappy_core_test_pinned_{}",
-            std::process::id()
-        ));
+        let temp_dir =
+            std::env::temp_dir().join(format!("snappy_core_test_pinned_{}", std::process::id()));
         let pinned_path = temp_dir.join("nested").join("pinned");
         state.save_pinned_to_path(&pinned_path).unwrap();
 
@@ -912,5 +926,31 @@ mod tests {
         assert!(!state.apply_event(&WmEvent::ActiveWindowChanged {
             id: ",".to_string()
         }));
+    }
+
+    #[test]
+    fn pinned_ignores_comments_and_window_closed_clears_active_id() {
+        let mut state = DockState::new();
+        let count = state.load_pinned_from_str(
+            "# Pinned apps\n  # indented comment\nfirefox\n\nkitty\n# trailing\n",
+        );
+        assert_eq!(count, 2);
+        assert!(state.is_pinned("firefox"));
+        assert!(state.is_pinned("kitty"));
+        assert!(!state.is_pinned("# Pinned apps"));
+
+        state
+            .windows
+            .push(make_window("0xabc", "kitty", "Shell", 1));
+        assert!(state.apply_event(&WmEvent::ActiveWindowChanged {
+            id: "0xabc".to_string()
+        }));
+        assert_eq!(state.active_window_id.as_deref(), Some("0xabc"));
+
+        assert!(state.apply_event(&WmEvent::WindowClosed {
+            id: "abc".to_string()
+        }));
+        assert_eq!(state.active_window_id, None);
+        assert!(state.windows.is_empty());
     }
 }

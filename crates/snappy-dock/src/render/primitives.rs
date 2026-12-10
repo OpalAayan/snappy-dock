@@ -46,7 +46,14 @@ pub(crate) fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, radius: f32) -> 
     pb.line_to(right - r, y);
     pb.cubic_to(right - r + c, y, right, y + r - c, right, y + r);
     pb.line_to(right, bottom - r);
-    pb.cubic_to(right, bottom - r + c, right - r + c, bottom, right - r, bottom);
+    pb.cubic_to(
+        right,
+        bottom - r + c,
+        right - r + c,
+        bottom,
+        right - r,
+        bottom,
+    );
     pb.line_to(x + r, bottom);
     pb.cubic_to(x + r - c, bottom, x, bottom - r + c, x, bottom - r);
     pb.line_to(x, y + r);
@@ -125,7 +132,13 @@ pub(crate) fn draw_fade_separator(
         ..Default::default()
     };
     let path = PathBuilder::from_rect(rect);
-    pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    pixmap.fill_path(
+        &path,
+        &paint,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
 }
 
 #[cfg(test)]

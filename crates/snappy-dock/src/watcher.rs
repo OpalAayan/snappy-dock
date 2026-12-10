@@ -50,7 +50,11 @@ impl ConfigWatcher {
             )
         })?;
 
-        let mask = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE | libc::IN_DELETE;
+        let mask = libc::IN_CLOSE_WRITE
+            | libc::IN_MOVED_TO
+            | libc::IN_MOVED_FROM
+            | libc::IN_CREATE
+            | libc::IN_DELETE;
         // SAFETY: `fd` is a valid inotify fd and `c_path` is a valid NUL-terminated string.
         let wd = unsafe { libc::inotify_add_watch(fd.as_raw_fd(), c_path.as_ptr(), mask) };
         if wd < 0 {
@@ -154,9 +158,16 @@ impl ConfigWatcher {
                 };
 
                 if (ev.mask & libc::IN_Q_OVERFLOW) != 0 {
-                    tracing::warn!("inotify event queue overflowed; marking config and pinned dirty");
+                    tracing::warn!(
+                        "inotify event queue overflowed; marking config and pinned dirty"
+                    );
                     events.config_changed = true;
                     events.pinned_changed = true;
+                }
+                if (ev.mask & libc::IN_IGNORED) != 0 {
+                    tracing::warn!(
+                        "inotify watch was removed by kernel (IN_IGNORED); live reload inactive"
+                    );
                 }
 
                 let name_len = ev.len as usize;
@@ -220,10 +231,8 @@ mod tests {
     impl TempDir {
         fn new(prefix: &str) -> Self {
             let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "snappy-dock-{prefix}-{}-{id}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("snappy-dock-{prefix}-{}-{id}", std::process::id()));
             fs::create_dir_all(&path).expect("create temp test dir");
             Self { path }
         }

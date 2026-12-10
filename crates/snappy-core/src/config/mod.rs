@@ -75,7 +75,11 @@ mod tests {
         "#;
 
         let res = DockConfig::parse_ini_str(ini);
-        assert!(res.warnings.is_empty(), "unexpected warnings: {:?}", res.warnings);
+        assert!(
+            res.warnings.is_empty(),
+            "unexpected warnings: {:?}",
+            res.warnings
+        );
         let c = res.config;
         assert_eq!(c.position, Position::Top);
         assert_eq!(c.alignment, Alignment::End);
@@ -235,8 +239,8 @@ mod tests {
 
     #[test]
     fn parses_bundled_config_ini_example_cleanly() {
-        let example_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../config/config.ini.example");
+        let example_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/config.ini.example");
         assert!(
             example_path.exists(),
             "missing example config at {}",
@@ -267,7 +271,11 @@ mod tests {
     fn to_ini_string_and_atomic_save_roundtrip_cleanly() {
         let def = DockConfig::default();
         let def_res = DockConfig::parse_ini_str(&def.to_ini_string());
-        assert!(def_res.warnings.is_empty(), "warnings: {:?}", def_res.warnings);
+        assert!(
+            def_res.warnings.is_empty(),
+            "warnings: {:?}",
+            def_res.warnings
+        );
         assert_eq!(def_res.config, def);
 
         let mut custom = DockConfig {

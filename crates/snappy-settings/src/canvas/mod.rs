@@ -1,7 +1,7 @@
 //! Shared GSK GPU drawing primitives, Pango text rendering, and icon helpers.
 
-pub mod placement;
 pub mod pinned_shelf;
+pub mod placement;
 pub mod snappy_lab;
 pub mod theme_preview;
 
@@ -289,7 +289,12 @@ fn monogram_color(class_name: &str, p: Palette, opacity: f32) -> gdk::RGBA {
 
     let base = palette[(hash as usize) % palette.len()];
     rgba_with_alpha(
-        gdk::RGBA::new(base.red() * 0.82, base.green() * 0.82, base.blue() * 0.82, 1.0),
+        gdk::RGBA::new(
+            base.red() * 0.82,
+            base.green() * 0.82,
+            base.blue() * 0.82,
+            1.0,
+        ),
         base.alpha() * opacity,
     )
 }

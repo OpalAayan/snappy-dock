@@ -102,6 +102,11 @@ impl AutoHideController {
         !self.menu_open && (self.manual_hidden || (self.mode.is_enabled() && self.target_hidden))
     }
 
+    /// Returns `true` when hidden (via AutoHide or `toggle_visibility`), even if still sliding.
+    pub fn is_hiding(&self) -> bool {
+        self.effective_hidden()
+    }
+
     /// Returns `true` when hidden (via AutoHide or `toggle_visibility`) and settled off-edge.
     pub fn is_settled_hidden(&self) -> bool {
         self.effective_hidden() && self.progress() >= 1.0 - HIDE_POS_EPS
@@ -124,7 +129,8 @@ impl AutoHideController {
         if !self.effective_hidden() && self.spring.is_settled(0.0, HIDE_POS_EPS, HIDE_VEL_EPS) {
             return false;
         }
-        self.spring.step(target, dt_secs, HIDE_POS_EPS, HIDE_VEL_EPS)
+        self.spring
+            .step(target, dt_secs, HIDE_POS_EPS, HIDE_VEL_EPS)
     }
 
     /// Subpixel/logical `(dx, dy)` translation to apply to the pill and items.
@@ -345,6 +351,7 @@ impl AutoHideController {
 
     /// Updates window-overlap state for `AutoHideMode::Dodge`.
     pub fn set_overlapping(&mut self, overlapping: bool) -> AutoHideReaction {
+        let was_overlapping = self.overlapping;
         self.overlapping = overlapping;
         if self.mode != AutoHideMode::Dodge {
             return AutoHideReaction::default();
@@ -361,6 +368,8 @@ impl AutoHideController {
             } else {
                 AutoHideReaction::default()
             }
+        } else if !was_overlapping {
+            AutoHideReaction::default()
         } else {
             self.manual_hidden = false;
             let mut reaction = AutoHideReaction {
@@ -376,11 +385,7 @@ impl AutoHideController {
     }
 
     fn desired_spring_target(&self) -> f64 {
-        if self.effective_hidden() {
-            1.0
-        } else {
-            0.0
-        }
+        if self.effective_hidden() { 1.0 } else { 0.0 }
     }
 
     fn should_hide_when_unhovered(&self) -> bool {
@@ -497,10 +502,7 @@ mod tests {
         let expanded = ctrl.effective_input_rect(Position::Bottom, &layout, snappy_rect);
         assert_eq!(expanded.x, snappy_rect.x);
         assert_eq!(expanded.width, snappy_rect.width);
-        assert_eq!(
-            expanded.y + expanded.height,
-            layout.surface_height as i32
-        );
+        assert_eq!(expanded.y + expanded.height, layout.surface_height as i32);
         assert!(expanded.height >= snappy_rect.height + layout.edge_padding);
 
         // Leaving schedules hide after HotspotDelay (300ms).
@@ -573,7 +575,12 @@ mod tests {
         let p = ctrl.progress() as f32;
         assert!(p > 0.99);
 
-        for pos in [Position::Bottom, Position::Top, Position::Left, Position::Right] {
+        for pos in [
+            Position::Bottom,
+            Position::Top,
+            Position::Left,
+            Position::Right,
+        ] {
             let layout = test_layout(pos, 10);
             let travel = (layout.cross_axis_thickness + 10) as f32 * p;
             let (dx, dy) = ctrl.slide_offset(pos, &layout);
@@ -584,9 +591,7 @@ mod tests {
                 Position::Right => assert!((dx - travel).abs() < 0.01 && (dy == 0.0)),
             }
             let hotspot = ctrl.effective_input_rect(pos, &layout, layout.pill_rect);
-            assert!(
-                hotspot.width == EDGE_TRIGGER_SIZE || hotspot.height == EDGE_TRIGGER_SIZE
-            );
+            assert!(hotspot.width == EDGE_TRIGGER_SIZE || hotspot.height == EDGE_TRIGGER_SIZE);
             match pos {
                 Position::Bottom | Position::Top => {
                     assert_eq!(hotspot.x, layout.pill_rect.x);
@@ -655,5 +660,29 @@ mod tests {
         assert!(ctrl.target_hidden());
         settle(&mut ctrl);
         assert!(ctrl.is_settled_hidden());
+    }
+
+    #[test]
+    fn dodge_mode_preserves_manual_toggle_hide_on_redundant_non_overlap() {
+        let mut ctrl = AutoHideController::new(AutoHideMode::Dodge);
+        assert!(!ctrl.is_hiding());
+
+        // Manually hide on an unoverlapped workspace via `snappy-dock toggle`.
+        assert!(ctrl.toggle_visibility().needs_redraw);
+        assert!(ctrl.is_hiding());
+        settle(&mut ctrl);
+        assert!(ctrl.is_settled_hidden());
+
+        // Unrelated WM events re-evaluating `set_overlapping(false)` must NOT reveal it.
+        assert_eq!(ctrl.set_overlapping(false), AutoHideReaction::default());
+        assert!(ctrl.is_hiding());
+        assert!(ctrl.is_settled_hidden());
+
+        // Real overlap transition `true -> false` reveals normally.
+        let _ = ctrl.set_overlapping(true);
+        let unoverlap = ctrl.set_overlapping(false);
+        assert!(unoverlap.needs_redraw);
+        assert!(unoverlap.cancel_hide);
+        assert!(!ctrl.is_hiding());
     }
 }

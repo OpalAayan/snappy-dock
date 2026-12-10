@@ -3,6 +3,8 @@ name = "snappy-dock"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Lightweight pure-CPU Wayland wlr-layer-shell dock with VSync spring magnification"
 
 [dependencies]
 snappy-core = { workspace = true }

@@ -43,12 +43,22 @@ impl<V: DockView + 'static> WaylandDock<V> {
         if action.needs_redraw {
             self.schedule_draw(idx);
         }
+
+        if self.view.hovered_item_index(output_name).is_none()
+            && (self
+                .tooltip_popup
+                .as_ref()
+                .is_some_and(|p| p.output_name == output_name)
+                || self
+                    .tooltip_pending_item
+                    .as_ref()
+                    .is_some_and(|(o, _)| o == output_name))
+        {
+            self.cancel_tooltip_timer_and_hide();
+        }
     }
 
-    fn timer_map_mut(
-        &mut self,
-        kind: OutputTimerKind,
-    ) -> &mut HashMap<String, RegistrationToken> {
+    fn timer_map_mut(&mut self, kind: OutputTimerKind) -> &mut HashMap<String, RegistrationToken> {
         match kind {
             OutputTimerKind::Hide => &mut self.hide_timers,
         }
@@ -163,6 +173,31 @@ impl<V: DockView + 'static> WaylandDock<V> {
         });
     }
 
+    fn handle_pointer_capability_lost(&mut self) {
+        if !self.pointers.is_empty() {
+            return;
+        }
+        self.pressed_surface = None;
+        self.cancel_tooltip_timer_and_hide();
+        let Some(surface) = self.pointer_surface.take() else {
+            return;
+        };
+        if self
+            .menu_popup
+            .as_ref()
+            .is_some_and(|p| p.popup.wl_surface() == &surface)
+        {
+            if self.view.on_menu_pointer_leave() {
+                self.render_active_popup(PopupContentKind::ContextMenu);
+            }
+        } else if let Some(idx) = self.surface_index_for_wl(&surface) {
+            let output_name = self.surfaces[idx].output_name.clone();
+            let configured_size = self.surfaces[idx].configured_size;
+            let action = self.view.on_pointer_leave(&output_name, configured_size);
+            self.apply_pointer_action(idx, &output_name, action);
+        }
+    }
+
     pub(super) fn prune_stale_pointer_surfaces(&mut self) {
         if let Some(ref ps) = self.pointer_surface
             && !self.is_live_surface(ps)
@@ -214,6 +249,7 @@ impl<V: DockView + 'static> SeatHandler for WaylandDock<V> {
     ) {
         if capability == Capability::Pointer {
             self.release_seat_pointers(&seat);
+            self.handle_pointer_capability_lost();
         } else if capability == Capability::Keyboard {
             self.release_seat_keyboards(&seat);
         }
@@ -221,6 +257,7 @@ impl<V: DockView + 'static> SeatHandler for WaylandDock<V> {
 
     fn remove_seat(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
         self.release_seat_pointers(&seat);
+        self.handle_pointer_capability_lost();
         self.release_seat_keyboards(&seat);
     }
 }
@@ -249,7 +286,10 @@ impl<V: DockView + 'static> PointerHandler for WaylandDock<V> {
                     PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                         self.pointer_surface = Some(event.surface.clone());
                         self.pointer_pos = event.position;
-                        if self.view.on_menu_pointer_motion(event.position.0, event.position.1) {
+                        if self
+                            .view
+                            .on_menu_pointer_motion(event.position.0, event.position.1)
+                        {
                             self.render_active_popup(PopupContentKind::ContextMenu);
                         }
                     }
@@ -370,15 +410,19 @@ impl<V: DockView + 'static> PointerHandler for WaylandDock<V> {
                         event.position.1,
                     ) {
                         RightClickOutcome::Ignore => {}
-                        RightClickOutcome::CloseMenu(action) => {
+                        RightClickOutcome::CloseMenu(actions) => {
                             self.menu_popup = None;
                             self.prune_stale_pointer_surfaces();
-                            self.apply_pointer_action(idx, &output_name, action);
+                            for (target_out, action) in actions {
+                                self.apply_output_action(&target_out, action);
+                            }
                         }
-                        RightClickOutcome::OpenMenu { launch, action } => {
+                        RightClickOutcome::OpenMenu { launch, actions } => {
                             self.menu_popup = None;
                             self.prune_stale_pointer_surfaces();
-                            self.apply_pointer_action(idx, &output_name, action);
+                            for (target_out, action) in actions {
+                                self.apply_output_action(&target_out, action);
+                            }
                             let grab = pointer_seat.as_ref().map(|s| (s, serial));
                             self.open_popup(
                                 PopupContentKind::ContextMenu,

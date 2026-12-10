@@ -35,7 +35,7 @@ pub struct PointerAction {
 }
 
 impl PointerAction {
-    /// Merges an [`AutoHideReaction`] into this pointer action.
+    /// Merges an [`AutoHideReaction`](crate::autohide::AutoHideReaction) into this pointer action.
     pub fn merge(self, reaction: crate::autohide::AutoHideReaction) -> Self {
         Self {
             needs_redraw: self.needs_redraw || reaction.needs_redraw,
@@ -98,9 +98,15 @@ impl SnappyAnimator {
             self.disp_springs.clear();
             for _ in 0..n {
                 self.scale_springs
-                    .push(CriticallyDampedSpring::from_smooth_time(1.0, SPRING_SMOOTH_TIME));
+                    .push(CriticallyDampedSpring::from_smooth_time(
+                        1.0,
+                        SPRING_SMOOTH_TIME,
+                    ));
                 self.disp_springs
-                    .push(CriticallyDampedSpring::from_smooth_time(0.0, SPRING_SMOOTH_TIME));
+                    .push(CriticallyDampedSpring::from_smooth_time(
+                        0.0,
+                        SPRING_SMOOTH_TIME,
+                    ));
             }
             self.growth_spring.set_value(0.0);
         }
@@ -431,10 +437,7 @@ impl SnappyAnimator {
             self.z_order[j] = key_idx;
         }
 
-        self.input_rect = if !self.pointer_active
-            && !still_animating
-            && self.is_at_rest()
-        {
+        self.input_rect = if !self.pointer_active && !still_animating && self.is_at_rest() {
             layout.pill_rect
         } else {
             self.compute_expanded_input_rect(layout)
@@ -469,7 +472,8 @@ impl SnappyAnimator {
 
     /// Returns `true` when all springs are at their resting values (`scale=1`, `disp=0`, `growth=0`).
     pub fn is_at_rest(&self) -> bool {
-        self.growth_spring.is_settled(0.0, DISP_POS_EPS, DISP_VEL_EPS)
+        self.growth_spring
+            .is_settled(0.0, DISP_POS_EPS, DISP_VEL_EPS)
             && self
                 .scale_springs
                 .iter()
@@ -508,10 +512,8 @@ impl SnappyAnimator {
             let cell = item_layout.cell_rect;
             let cx0 = cell.x as f64 + anim.dot_offset.0 as f64;
             let cy0 = cell.y as f64 + anim.dot_offset.1 as f64;
-            let in_cell = x >= cx0
-                && x < cx0 + cell.width as f64
-                && y >= cy0
-                && y < cy0 + cell.height as f64;
+            let in_cell =
+                x >= cx0 && x < cx0 + cell.width as f64 && y >= cy0 && y < cy0 + cell.height as f64;
 
             if in_bg || in_cell {
                 let kind = match item_layout.item {
@@ -658,7 +660,10 @@ mod tests {
 
         // Enter the resting pill.
         let enter_y = mid_bg.y as f64 + mid_bg.height as f64 * 0.5;
-        assert!(anim.on_pointer_motion(&cfg, &layout, hx, enter_y).needs_redraw);
+        assert!(
+            anim.on_pointer_motion(&cfg, &layout, hx, enter_y)
+                .needs_redraw
+        );
         for _ in 0..40 {
             anim.step(&cfg, &layout, 1.0 / 120.0);
         }
@@ -771,7 +776,10 @@ mod tests {
         // Opening context menu locks Snappy off and smoothly contracts to static rest.
         anim.freeze_for_menu(&cfg, 2);
         assert!(anim.is_frozen());
-        assert_eq!(anim.on_pointer_motion(&cfg, &layout, hx, hy), PointerAction::default());
+        assert_eq!(
+            anim.on_pointer_motion(&cfg, &layout, hx, hy),
+            PointerAction::default()
+        );
         assert_eq!(anim.on_pointer_leave(&cfg), PointerAction::default());
 
         let mut settled = false;

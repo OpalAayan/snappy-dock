@@ -3,9 +3,7 @@
 use snappy_core::color::Color;
 use snappy_core::config::{DockConfig, DockMode};
 use snappy_icons::cache::IconCache;
-use tiny_skia::{
-    FillRule, FilterQuality, PathBuilder, PixmapMut, PixmapPaint, Transform,
-};
+use tiny_skia::{FillRule, FilterQuality, PathBuilder, PixmapMut, PixmapPaint, Transform};
 
 use super::primitives::{draw_inset_border, rounded_rect_path, solid_paint, swizzle_rgba_to_bgra};
 use crate::layout::{DisplayItem, DockLayout, FRect, ItemLayout};
@@ -132,7 +130,7 @@ fn render_with_geometry(
     }
 
     let scale = if buffer_scale.is_finite() {
-        (buffer_scale as f32).max(1.0)
+        (buffer_scale as f32).max(0.5)
     } else {
         1.0
     };
@@ -373,26 +371,20 @@ fn draw_item(
                 );
             } else {
                 draw_launcher_grid(
-                    pixmap,
-                    cfg,
-                    bg_x,
-                    bg_y,
-                    bg_w,
-                    bg_h,
-                    item_scale,
-                    scale,
-                    dot_color,
+                    pixmap, cfg, bg_x, bg_y, bg_w, bg_h, item_scale, scale, dot_color,
                 );
             }
         }
         DisplayItem::App(app) => {
-            let cached = icon_cache.get_for_class(&app.class_name, target_px).or_else(|| {
-                if !app.icon.is_empty() && app.icon != app.class_name {
-                    icon_cache.get_by_name(&app.icon, target_px)
-                } else {
-                    None
-                }
-            });
+            let cached = icon_cache
+                .get_for_class(&app.class_name, target_px)
+                .or_else(|| {
+                    if !app.icon.is_empty() && app.icon != app.class_name {
+                        icon_cache.get_by_name(&app.icon, target_px)
+                    } else {
+                        None
+                    }
+                });
 
             if let Some(cached) = cached {
                 let src = cached.pixmap.as_ref();
@@ -441,7 +433,13 @@ fn draw_hover_highlight(
             let radius = (hw.min(hh) * 0.22).round();
             if let Some(path) = rounded_rect_path(hx, hy, hw, hh, radius) {
                 let paint = solid_paint(cfg.theme.launcher_hover_bg);
-                pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+                pixmap.fill_path(
+                    &path,
+                    &paint,
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
             }
         }
         DisplayItem::App(app) => {
@@ -458,7 +456,13 @@ fn draw_hover_highlight(
             let radius = (bg_w.min(bg_h) * 0.22).round();
             if let Some(path) = rounded_rect_path(bg_x, bg_y, bg_w, bg_h, radius) {
                 let paint = solid_paint(color);
-                pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+                pixmap.fill_path(
+                    &path,
+                    &paint,
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
             }
         }
     }
@@ -528,7 +532,13 @@ fn draw_dots(
         };
         if let Some(path) = rounded_rect_path(dx, dy, dw, dh, radius) {
             let paint = solid_paint(color);
-            pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            pixmap.fill_path(
+                &path,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
         }
     }
 }
@@ -665,7 +675,10 @@ mod tests {
         assert_eq!(&buf[0..4], &[30, 20, 10, 255]);
 
         let icon_center_idx = ((35 * w + 95) * 4) as usize;
-        assert_eq!(&buf[icon_center_idx..icon_center_idx + 4], &[0, 0, 255, 255]);
+        assert_eq!(
+            &buf[icon_center_idx..icon_center_idx + 4],
+            &[0, 0, 255, 255]
+        );
 
         let dot_idx = ((69 * w + 95) * 4) as usize;
         let expected_dot_bgra = cfg.theme.dot_active.to_premultiplied_bgra();
@@ -809,8 +822,16 @@ mod tests {
         let blue_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="0" y="0" width="32" height="32" fill="#0000ff"/></svg>"##;
         fs::write(hicolor_svg_dir.join("redapp.svg"), red_svg).unwrap();
         fs::write(hicolor_svg_dir.join("blueapp.svg"), blue_svg).unwrap();
-        fs::write(apps_dir.join("redapp.desktop"), "[Desktop Entry]\nIcon=redapp\n").unwrap();
-        fs::write(apps_dir.join("blueapp.desktop"), "[Desktop Entry]\nIcon=blueapp\n").unwrap();
+        fs::write(
+            apps_dir.join("redapp.desktop"),
+            "[Desktop Entry]\nIcon=redapp\n",
+        )
+        .unwrap();
+        fs::write(
+            apps_dir.join("blueapp.desktop"),
+            "[Desktop Entry]\nIcon=blueapp\n",
+        )
+        .unwrap();
 
         let desktop = DesktopResolver::with_dirs(
             vec![apps_dir],
@@ -981,7 +1002,12 @@ mod tests {
         let tmp = TempDir::new("slide_offsets");
         let mut cache = test_icon_cache(&tmp);
 
-        for pos in [Position::Bottom, Position::Top, Position::Left, Position::Right] {
+        for pos in [
+            Position::Bottom,
+            Position::Top,
+            Position::Left,
+            Position::Right,
+        ] {
             let cfg = DockConfig {
                 mode: DockMode::Snappy,
                 autohide_mode: AutoHideMode::Always,
@@ -1002,7 +1028,8 @@ mod tests {
             let mut animator = SnappyAnimator::with_capacity(layout.items.len());
             animator.sync_layout(&cfg, &layout);
 
-            let half_travel = (layout.cross_axis_thickness as i32 + layout.edge_padding) as f32 * 0.5;
+            let half_travel =
+                (layout.cross_axis_thickness as i32 + layout.edge_padding) as f32 * 0.5;
             let slide = match pos {
                 Position::Bottom => (0.0, half_travel),
                 Position::Top => (0.0, -half_travel),
@@ -1013,18 +1040,7 @@ mod tests {
             let h = layout.surface_height;
             let mut buf = vec![0u8; (w * h * 4) as usize];
             render_dock_animated(
-                &cfg,
-                &layout,
-                &animator,
-                slide,
-                false,
-                None,
-                &mut cache,
-                None,
-                1.0,
-                &mut buf,
-                w,
-                h,
+                &cfg, &layout, &animator, slide, false, None, &mut cache, None, 1.0, &mut buf, w, h,
             );
             assert!(
                 buf.iter().any(|&b| b != 0),

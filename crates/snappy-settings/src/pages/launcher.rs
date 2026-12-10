@@ -8,7 +8,9 @@ use crate::icons::UiIcon;
 use crate::model::{DockStatus, NumericField};
 use crate::widgets::m3_segmented::SegmentedRow;
 use crate::widgets::m3_slider::SliderRowU32;
-use crate::widgets::{action_row, info_banner, pref_group, sync_entry_if_unfocused, text_row, toggle_row};
+use crate::widgets::{
+    action_row, info_banner, pref_group, sync_entry_if_unfocused, text_row, toggle_row,
+};
 
 const LAUNCHER_PRESETS: &[&str] = &["fuzzel", "rofi -show drun", "wofi --show drun", "walker"];
 
@@ -49,7 +51,8 @@ pub fn build(ctrl: &AppController) -> gtk4::Box {
 
     let chips_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     chips_box.set_valign(gtk4::Align::Center);
-    let mut chip_btns: Vec<(&'static str, gtk4::Button)> = Vec::with_capacity(LAUNCHER_PRESETS.len());
+    let mut chip_btns: Vec<(&'static str, gtk4::Button)> =
+        Vec::with_capacity(LAUNCHER_PRESETS.len());
     for &preset_cmd in LAUNCHER_PRESETS {
         let btn = gtk4::Button::with_label(preset_cmd);
         btn.add_css_class("chip-btn");

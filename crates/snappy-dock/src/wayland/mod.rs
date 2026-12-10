@@ -23,7 +23,8 @@ use smithay_client_toolkit::{
 use snappy_core::config::DockConfig;
 use snappy_core::state::Rect;
 use wayland_client::{
-    Connection, EventQueue, QueueHandle, globals::registry_queue_init,
+    Connection, EventQueue, QueueHandle,
+    globals::registry_queue_init,
     protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface},
 };
 use wayland_protocols::wp::{
@@ -61,13 +62,13 @@ pub struct PopupLaunch {
 }
 
 /// Result of right-clicking on the dock surface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RightClickOutcome {
     Ignore,
-    CloseMenu(PointerAction),
+    CloseMenu(Vec<(String, PointerAction)>),
     OpenMenu {
         launch: PopupLaunch,
-        action: PointerAction,
+        actions: Vec<(String, PointerAction)>,
     },
 }
 
@@ -137,6 +138,13 @@ pub trait DockView {
         y: f64,
     );
     fn on_output_scale_changed(&mut self, output_name: &str, scale: f64);
+    fn initial_output_scale(&self, _output_name: &str) -> Option<f64> {
+        None
+    }
+    fn hovered_item_index(&self, output_name: &str) -> Option<usize>;
+    fn needs_text_for_dock_surface(&self) -> bool {
+        false
+    }
 
     fn hovered_tooltip_target(&mut self, output_name: &str) -> Option<(usize, PopupLaunch)>;
     fn render_tooltip_popup(
@@ -163,13 +171,7 @@ pub trait DockView {
     fn on_menu_pointer_leave(&mut self) -> bool;
     fn on_menu_scroll(&mut self, delta_y: f64) -> bool;
     fn on_menu_left_click(&mut self, x: f64, y: f64) -> MenuClickOutcome;
-    fn render_menu_popup(
-        &mut self,
-        scale: f64,
-        buf: &mut [u8],
-        width_px: u32,
-        height_px: u32,
-    );
+    fn render_menu_popup(&mut self, scale: f64, buf: &mut [u8], width_px: u32, height_px: u32);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,7 +229,8 @@ impl<V: DockView + 'static> WaylandDock<V> {
             .map_err(|err| format!("zwlr_layer_shell_v1 is unavailable: {err}"))?;
         let xdg_shell = XdgShell::bind(&globals, &qh)
             .map_err(|err| format!("xdg_wm_base is unavailable: {err}"))?;
-        let shm = Shm::bind(&globals, &qh).map_err(|err| format!("wl_shm is unavailable: {err}"))?;
+        let shm =
+            Shm::bind(&globals, &qh).map_err(|err| format!("wl_shm is unavailable: {err}"))?;
 
         let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, ()).ok();
         let fractional_scale_mgr = globals

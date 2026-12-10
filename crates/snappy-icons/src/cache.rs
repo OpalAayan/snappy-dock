@@ -556,11 +556,7 @@ mod tests {
             make_png_bytes(48, 48, [0, 128, 255, 255]),
         )
         .unwrap();
-        fs::write(
-            hicolor_svg_dir.join("application-x-executable.svg"),
-            svg,
-        )
-        .unwrap();
+        fs::write(hicolor_svg_dir.join("application-x-executable.svg"), svg).unwrap();
 
         fs::write(
             apps_dir.join("MyBrowser.desktop"),
@@ -631,12 +627,8 @@ mod tests {
         }
 
         let desktop = DesktopResolver::with_dirs(vec![apps_dir], BTreeMap::new(), String::new());
-        let theme = IconThemeResolver::with_dirs(
-            vec![icons_dir],
-            Vec::new(),
-            String::new(),
-            String::new(),
-        );
+        let theme =
+            IconThemeResolver::with_dirs(vec![icons_dir], Vec::new(), String::new(), String::new());
         let mut cache = IconCache::with_capacities(desktop, theme, 2, 3, 2);
 
         // Insert app-a, then app-b; touch app-a so app-b becomes LRU.

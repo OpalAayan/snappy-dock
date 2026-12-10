@@ -12,6 +12,7 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/OpalAayan/snappy-dock"
 
 [workspace.dependencies]
 tracing = "0.1"

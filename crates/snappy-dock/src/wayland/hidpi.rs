@@ -6,7 +6,10 @@ use wayland_protocols::wp::{
         wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
         wp_fractional_scale_v1::{self, WpFractionalScaleV1},
     },
-    viewporter::client::{wp_viewport::{self, WpViewport}, wp_viewporter::WpViewporter},
+    viewporter::client::{
+        wp_viewport::{self, WpViewport},
+        wp_viewporter::WpViewporter,
+    },
 };
 
 use super::{DockView, PopupContentKind, WaylandDock};
@@ -76,7 +79,9 @@ impl<V: DockView + 'static> Dispatch<WpFractionalScaleManagerV1, ()> for Wayland
     }
 }
 
-impl<V: DockView + 'static> Dispatch<WpFractionalScaleV1, wl_surface::WlSurface> for WaylandDock<V> {
+impl<V: DockView + 'static> Dispatch<WpFractionalScaleV1, wl_surface::WlSurface>
+    for WaylandDock<V>
+{
     fn event(
         state: &mut Self,
         _: &WpFractionalScaleV1,

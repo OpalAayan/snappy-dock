@@ -3,6 +3,8 @@ name = "snappy-icons"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "XDG .desktop resolver, icon theme lookup, and bounded SVG/PNG pixmap cache for Snappy Dock"
 
 [dependencies]
 snappy-core = { workspace = true }

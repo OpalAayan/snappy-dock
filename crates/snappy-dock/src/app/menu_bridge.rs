@@ -7,15 +7,25 @@ use snappy_dock::menu::{
     render_tooltip, tooltip_text_for_item,
 };
 use snappy_dock::snappy::PointerAction;
-use snappy_dock::text::TextEngine;
-use snappy_dock::wayland::{
-    MenuClickOutcome, MenuSyncOutcome, PopupLaunch, RightClickOutcome,
-};
+use snappy_dock::wayland::{MenuClickOutcome, MenuSyncOutcome, PopupLaunch, RightClickOutcome};
 use snappy_wm::WmBackend;
 
 use super::{DockApp, leave_hide_delay_ms};
 
 impl DockApp {
+    pub(super) fn compute_hovered_item_index(&self, output_name: &str) -> Option<usize> {
+        if self.active_menu.is_some() {
+            return None;
+        }
+        let entry = self.outputs.get(output_name)?;
+        if !entry.autohide.allows_interaction() {
+            return None;
+        }
+        entry
+            .hovered_index
+            .filter(|&idx| idx < self.display_items.len())
+    }
+
     pub(super) fn compute_hovered_tooltip_target(
         &mut self,
         output_name: &str,
@@ -35,7 +45,10 @@ impl DockApp {
             let text = tooltip_text_for_item(item);
             (idx, anchor_rect, text)
         };
-        let te = self.text_engine.get_or_insert_with(TextEngine::new);
+        if !self.text_engine_ready() {
+            return None;
+        }
+        let te = self.text_engine.as_mut()?;
         let logical_size = measure_tooltip(&self.cfg, &text, te);
         Some((
             idx,
@@ -64,7 +77,14 @@ impl DockApp {
             return;
         };
         let text = tooltip_text_for_item(item);
-        let te = self.text_engine.get_or_insert_with(TextEngine::new);
+        if !self.text_engine_ready() {
+            buf.fill(0);
+            return;
+        }
+        let Some(te) = self.text_engine.as_mut() else {
+            buf.fill(0);
+            return;
+        };
         render_tooltip(&self.cfg, &text, te, scale, buf, width_px, height_px);
     }
 
@@ -99,8 +119,9 @@ impl DockApp {
         };
 
         let Some((item_index, app)) = hit_app else {
-            if let Some((_, action)) = self.close_menu_and_unlock() {
-                return RightClickOutcome::CloseMenu(action);
+            let actions = self.unlock_all_menus();
+            if !actions.is_empty() {
+                return RightClickOutcome::CloseMenu(actions);
             }
             return RightClickOutcome::Ignore;
         };
@@ -108,13 +129,12 @@ impl DockApp {
         if let Some((ref cur, _)) = self.active_menu
             && cur.output_name == output_name
             && cur.class_name.eq_ignore_ascii_case(&app.class_name)
-            && let Some((_, action)) = self.close_menu_and_unlock()
         {
-            return RightClickOutcome::CloseMenu(action);
+            return RightClickOutcome::CloseMenu(self.unlock_all_menus());
         }
 
         // Clear any pre-existing menu on another output before opening the new one.
-        let _ = self.unlock_all_menus();
+        let mut actions = self.unlock_all_menus();
 
         let hide_delay = leave_hide_delay_ms(&self.cfg);
         let caps = self.backend.capabilities();
@@ -138,13 +158,26 @@ impl DockApp {
         };
         self.active_menu = Some((menu, menu_layout));
 
-        let action = PointerAction {
+        let open_action = PointerAction {
             needs_redraw: true,
             ..Default::default()
         }
         .merge(hide_react);
+        if let Some((_, existing)) = actions.iter_mut().find(|(name, _)| name == output_name) {
+            *existing = PointerAction {
+                needs_redraw: existing.needs_redraw || open_action.needs_redraw,
+                schedule_hide_ms: if open_action.cancel_hide {
+                    None
+                } else {
+                    open_action.schedule_hide_ms.or(existing.schedule_hide_ms)
+                },
+                cancel_hide: existing.cancel_hide || open_action.cancel_hide,
+            };
+        } else {
+            actions.push((output_name.to_string(), open_action));
+        }
 
-        RightClickOutcome::OpenMenu { launch, action }
+        RightClickOutcome::OpenMenu { launch, actions }
     }
 
     pub(super) fn unlock_all_menus(&mut self) -> Vec<(String, PointerAction)> {
@@ -329,6 +362,10 @@ impl DockApp {
         width_px: u32,
         height_px: u32,
     ) {
+        if !self.text_engine_ready() {
+            buf.fill(0);
+            return;
+        }
         let Some((ref menu, ref layout)) = self.active_menu else {
             buf.fill(0);
             return;
@@ -342,7 +379,10 @@ impl DockApp {
             buf.fill(0);
             return;
         };
-        let te = self.text_engine.get_or_insert_with(TextEngine::new);
+        let Some(te) = self.text_engine.as_mut() else {
+            buf.fill(0);
+            return;
+        };
         render_context_menu(
             &self.cfg,
             menu,

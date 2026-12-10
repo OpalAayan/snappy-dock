@@ -3,6 +3,8 @@ name = "snappy-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Core configuration, dock/WM data models, color parsing, IPC protocol, and spring math for Snappy Dock"
 
 [dependencies]
 libc = { workspace = true }

@@ -12,10 +12,7 @@ const MAX_RESPONSE_BYTES: usize = 4096;
 const CLIENT_IO_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Resolves the control socket path from an optional `XDG_RUNTIME_DIR` and user ID.
-pub fn resolve_control_socket_path(
-    xdg_runtime_dir: Option<&OsStr>,
-    uid: libc::uid_t,
-) -> PathBuf {
+pub fn resolve_control_socket_path(xdg_runtime_dir: Option<&OsStr>, uid: libc::uid_t) -> PathBuf {
     if let Some(dir) = xdg_runtime_dir.filter(|v| !v.is_empty()) {
         return PathBuf::from(dir).join("snappy-dock.sock");
     }
@@ -194,10 +191,8 @@ mod tests {
 
     #[test]
     fn missing_socket_returns_typed_not_running_error() {
-        let missing = std::env::temp_dir().join(format!(
-            "snappy-core-missing-{}.sock",
-            std::process::id()
-        ));
+        let missing =
+            std::env::temp_dir().join(format!("snappy-core-missing-{}.sock", std::process::id()));
         let err = send_control_command_at(&missing, ControlCommand::Status).expect_err("must fail");
         assert!(err.is_not_running());
         assert_eq!(err.to_string(), "snappy-dock: not running");

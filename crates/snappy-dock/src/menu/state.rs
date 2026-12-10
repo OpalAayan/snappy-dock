@@ -4,7 +4,7 @@ use snappy_core::config::DockConfig;
 use snappy_core::state::DockItem;
 use snappy_core::wm_types::{WindowAction, WmCapabilities};
 
-use super::layout::{MenuLayout, MENU_WIDTH, compute_menu_layout, find_instance, hit_test_layout};
+use super::layout::{MENU_WIDTH, MenuLayout, compute_menu_layout, find_instance, hit_test_layout};
 
 /// Active navigation page of the 3-page context menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,7 +326,13 @@ mod tests {
         let labels0: Vec<&str> = layout0.rows.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(
             labels0,
-            vec!["Window One", "Window Two", "Launch New", "Unpin", "Close All"]
+            vec![
+                "Window One",
+                "Window Two",
+                "Launch New",
+                "Unpin",
+                "Close All"
+            ]
         );
         assert!(layout0.rows[0].is_active);
         assert_eq!(layout0.rows[0].right_text.as_deref(), Some("›"));
@@ -358,8 +364,11 @@ mod tests {
         app.instances[1].fullscreen = false;
         assert!(menu.sync_with_app(&cfg, Some(&app), caps));
         let layout1_updated = menu.compute_layout(&cfg, &app, caps);
-        let labels1_updated: Vec<&str> =
-            layout1_updated.rows.iter().map(|r| r.text.as_str()).collect();
+        let labels1_updated: Vec<&str> = layout1_updated
+            .rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect();
         assert_eq!(
             labels1_updated,
             vec![
@@ -409,7 +418,10 @@ mod tests {
     #[test]
     fn capability_filtering_minimal_and_no_close() {
         let cfg = DockConfig::default();
-        let app = make_app(false, vec![make_window("0x1", "Only Window", true, false, false)]);
+        let app = make_app(
+            false,
+            vec![make_window("0x1", "Only Window", true, false, false)],
+        );
 
         let mut no_close_caps = WmCapabilities::full();
         no_close_caps.close_window = false;
@@ -445,7 +457,10 @@ mod tests {
             ..DockConfig::default()
         };
         let caps = WmCapabilities::full();
-        let app = make_app(true, vec![make_window("0xabc", "Shell", true, false, false)]);
+        let app = make_app(
+            true,
+            vec![make_window("0xabc", "Shell", true, false, false)],
+        );
 
         let mut menu = ContextMenuState::new("DP-1".to_string(), 0, &app, &cfg, caps);
         menu.page = MenuPage::Workspaces {
@@ -456,13 +471,7 @@ mod tests {
         assert_eq!(layout_top.ws_max_scroll, 160.0);
 
         let vp = layout_top.ws_viewport.unwrap();
-        let cmd_top = menu.on_click(
-            &cfg,
-            &app,
-            caps,
-            (vp.x + 20.0) as f64,
-            (vp.y + 10.0) as f64,
-        );
+        let cmd_top = menu.on_click(&cfg, &app, caps, (vp.x + 20.0) as f64, (vp.y + 10.0) as f64);
         assert_eq!(
             cmd_top,
             MenuCommand::DispatchAndClose(WindowAction::MoveToWorkspace {
@@ -530,10 +539,7 @@ mod tests {
     fn pointer_motion_and_leave_update_hovered_row_cleanly() {
         let cfg = DockConfig::default();
         let caps = WmCapabilities::full();
-        let app = make_app(
-            true,
-            vec![make_window("0x1", "Win 1", true, false, false)],
-        );
+        let app = make_app(true, vec![make_window("0x1", "Win 1", true, false, false)]);
 
         let mut menu = ContextMenuState::new("DP-1".to_string(), 0, &app, &cfg, caps);
         let layout = menu.compute_layout(&cfg, &app, caps);

@@ -84,7 +84,10 @@ impl DockConfig {
                 let mut warnings = Vec::new();
                 push_warn(
                     &mut warnings,
-                    format!("Failed to read config {}: {err}; using defaults", path.display()),
+                    format!(
+                        "Failed to read config {}: {err}; using defaults",
+                        path.display()
+                    ),
                 );
                 ConfigLoadResult {
                     config: DockConfig::default(),
@@ -103,8 +106,12 @@ pub fn resolve_config_path(
     if let Some(xdg) = xdg_config_home.filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(xdg).join("snappy-dock").join("config.ini"));
     }
-    home.filter(|v| !v.is_empty())
-        .map(|h| PathBuf::from(h).join(".config").join("snappy-dock").join("config.ini"))
+    home.filter(|v| !v.is_empty()).map(|h| {
+        PathBuf::from(h)
+            .join(".config")
+            .join("snappy-dock")
+            .join("config.ini")
+    })
 }
 
 /// Returns the default user `config.ini` path from environment variables.
@@ -174,18 +181,15 @@ fn parse_i64_trunc(val: &str) -> Option<i64> {
     Some(f.trunc() as i64)
 }
 
-fn parse_u32_field(
-    val: &str,
-    key: &str,
-    fallback: u32,
-    warnings: &mut Vec<String>,
-) -> u32 {
+fn parse_u32_field(val: &str, key: &str, fallback: u32, warnings: &mut Vec<String>) -> u32 {
     match val.trim().parse::<i64>() {
         Ok(n) if n >= 0 && n <= u32::MAX as i64 => n as u32,
         _ => {
             push_warn(
                 warnings,
-                format!("Invalid {key}={val:?} (expected non-negative integer), falling back to {fallback}"),
+                format!(
+                    "Invalid {key}={val:?} (expected non-negative integer), falling back to {fallback}"
+                ),
             );
             fallback
         }
@@ -219,7 +223,9 @@ fn parse_u32_range(
         None => {
             push_warn(
                 warnings,
-                format!("Invalid {key}={val:?} (expected integer in {lo}..={hi}), falling back to {fallback}"),
+                format!(
+                    "Invalid {key}={val:?} (expected integer in {lo}..={hi}), falling back to {fallback}"
+                ),
             );
             fallback
         }
@@ -289,7 +295,9 @@ fn parse_f64_clamped(
         _ => {
             push_warn(
                 warnings,
-                format!("Invalid {key}={val:?} (expected number in {lo}..={hi}), falling back to {fallback}"),
+                format!(
+                    "Invalid {key}={val:?} (expected number in {lo}..={hi}), falling back to {fallback}"
+                ),
             );
             fallback
         }
@@ -315,7 +323,10 @@ fn parse_theme_color(
             }
         }
         Err(err) => {
-            push_warn(warnings, format!("Invalid [Theme] {key}: {err}; keeping default"));
+            push_warn(
+                warnings,
+                format!("Invalid [Theme] {key}: {err}; keeping default"),
+            );
         }
     }
 }
@@ -381,7 +392,9 @@ fn apply_dock_key(
             _ => {
                 push_warn(
                     warnings,
-                    format!("Invalid Position={val:?} (expected: bottom, top, left, right), falling back to 'bottom'"),
+                    format!(
+                        "Invalid Position={val:?} (expected: bottom, top, left, right), falling back to 'bottom'"
+                    ),
                 );
                 cfg.position = Position::Bottom;
             }
@@ -393,7 +406,9 @@ fn apply_dock_key(
             _ => {
                 push_warn(
                     warnings,
-                    format!("Invalid Alignment={val:?} (expected: center, start, end), falling back to 'center'"),
+                    format!(
+                        "Invalid Alignment={val:?} (expected: center, start, end), falling back to 'center'"
+                    ),
                 );
                 cfg.alignment = Alignment::Center;
             }
@@ -409,7 +424,9 @@ fn apply_dock_key(
             _ => {
                 push_warn(
                     warnings,
-                    format!("Invalid Layer={val:?} (expected: background, bottom, top, overlay), falling back to 'top'"),
+                    format!(
+                        "Invalid Layer={val:?} (expected: background, bottom, top, overlay), falling back to 'top'"
+                    ),
                 );
                 cfg.layer = Layer::Top;
             }
@@ -418,7 +435,10 @@ fn apply_dock_key(
             Some(b) => cfg.full_width = b,
             None => push_warn(
                 warnings,
-                format!("Invalid FullWidth={val:?} (expected boolean), keeping {}", cfg.full_width),
+                format!(
+                    "Invalid FullWidth={val:?} (expected boolean), keeping {}",
+                    cfg.full_width
+                ),
             ),
         },
         "exclusivezone" => match lower.as_str() {
@@ -469,7 +489,9 @@ fn apply_dock_key(
             _ => {
                 push_warn(
                     warnings,
-                    format!("Invalid AutoHideMode={val:?} (expected: never, always, dodge), ignoring"),
+                    format!(
+                        "Invalid AutoHideMode={val:?} (expected: never, always, dodge), ignoring"
+                    ),
                 );
             }
         },
@@ -482,7 +504,9 @@ fn apply_dock_key(
             _ => {
                 push_warn(
                     warnings,
-                    format!("Invalid WM={val:?} (expected: auto, hyprland, sway, niri, mango), falling back to 'auto'"),
+                    format!(
+                        "Invalid WM={val:?} (expected: auto, hyprland, sway, niri, mango), falling back to 'auto'"
+                    ),
                 );
                 cfg.wm = WmKind::Auto;
             }
@@ -495,7 +519,9 @@ fn apply_dock_key(
             _ => {
                 push_warn(
                     warnings,
-                    format!("Invalid Curve={val:?} (expected: gaussian, cosine, cubic, linear), falling back to 'gaussian'"),
+                    format!(
+                        "Invalid Curve={val:?} (expected: gaussian, cosine, cubic, linear), falling back to 'gaussian'"
+                    ),
                 );
                 cfg.curve = MagnificationCurve::Gaussian;
             }
@@ -508,7 +534,9 @@ fn apply_dock_key(
             _ => {
                 push_warn(
                     warnings,
-                    format!("Invalid LauncherPos={val:?} (expected: start, end, none), falling back to 'start'"),
+                    format!(
+                        "Invalid LauncherPos={val:?} (expected: start, end, none), falling back to 'start'"
+                    ),
                 );
                 cfg.launcher_pos = LauncherPos::Start;
             }
@@ -521,27 +549,30 @@ fn apply_dock_key(
             Some(b) => cfg.launcher_hover_bg = b,
             None => push_warn(
                 warnings,
-                format!("Invalid LauncherHoverBg={val:?} (expected boolean), keeping {}", cfg.launcher_hover_bg),
+                format!(
+                    "Invalid LauncherHoverBg={val:?} (expected boolean), keeping {}",
+                    cfg.launcher_hover_bg
+                ),
             ),
         },
         "launcherhoverbgsize" => {
-            cfg.launcher_hover_bg_size =
-                parse_u32_field(val, "LauncherHoverBgSize", 0, warnings);
+            cfg.launcher_hover_bg_size = parse_u32_field(val, "LauncherHoverBgSize", 0, warnings);
         }
         "iconhoverbg" => match parse_bool(val) {
             Some(b) => cfg.icon_hover_bg = b,
             None => push_warn(
                 warnings,
-                format!("Invalid IconHoverBg={val:?} (expected boolean), keeping {}", cfg.icon_hover_bg),
+                format!(
+                    "Invalid IconHoverBg={val:?} (expected boolean), keeping {}",
+                    cfg.icon_hover_bg
+                ),
             ),
         },
         "workspacecount" => {
-            cfg.workspace_count =
-                parse_u32_range(val, "WorkspaceCount", 1, 20, 5, false, warnings);
+            cfg.workspace_count = parse_u32_range(val, "WorkspaceCount", 1, 20, 5, false, warnings);
         }
         "hotspotdelay" => {
-            cfg.hotspot_delay =
-                parse_u32_range(val, "HotspotDelay", 0, 5000, 300, false, warnings);
+            cfg.hotspot_delay = parse_u32_range(val, "HotspotDelay", 0, 5000, 300, false, warnings);
         }
         "mode" => match lower.as_str() {
             "static" => cfg.mode = DockMode::Static,
@@ -549,7 +580,9 @@ fn apply_dock_key(
             _ => {
                 push_warn(
                     warnings,
-                    format!("Invalid Mode={val:?} (expected: static, snappy), falling back to 'static'"),
+                    format!(
+                        "Invalid Mode={val:?} (expected: static, snappy), falling back to 'static'"
+                    ),
                 );
                 cfg.mode = DockMode::Static;
             }
@@ -573,12 +606,7 @@ fn apply_dock_key(
     }
 }
 
-fn apply_icons_key(
-    cfg: &mut DockConfig,
-    warnings: &mut Vec<String>,
-    key: &str,
-    val: &str,
-) {
+fn apply_icons_key(cfg: &mut DockConfig, warnings: &mut Vec<String>, key: &str, val: &str) {
     match key {
         "iconsize" => {
             cfg.icon_size = parse_u32_range(val, "IconSize", 8, 256, 48, true, warnings);
@@ -601,12 +629,7 @@ fn apply_icons_key(
     }
 }
 
-fn apply_margins_key(
-    cfg: &mut DockConfig,
-    warnings: &mut Vec<String>,
-    key: &str,
-    val: &str,
-) {
+fn apply_margins_key(cfg: &mut DockConfig, warnings: &mut Vec<String>, key: &str, val: &str) {
     match key {
         "top" => cfg.margins.top = parse_u32_field(val, "Margins.Top", 0, warnings),
         "bottom" => cfg.margins.bottom = parse_u32_field(val, "Margins.Bottom", 5, warnings),
@@ -616,12 +639,7 @@ fn apply_margins_key(
     }
 }
 
-fn apply_font_key(
-    cfg: &mut DockConfig,
-    warnings: &mut Vec<String>,
-    key: &str,
-    val: &str,
-) {
+fn apply_font_key(cfg: &mut DockConfig, warnings: &mut Vec<String>, key: &str, val: &str) {
     match key {
         "family" => {
             if !val.is_empty() {
@@ -637,7 +655,10 @@ fn apply_font_key(
             _ => {
                 push_warn(
                     warnings,
-                    format!("Invalid Font.Weight={val:?} (expected: Light, Normal, Medium, SemiBold, Bold), keeping {:?}", cfg.font_weight),
+                    format!(
+                        "Invalid Font.Weight={val:?} (expected: Light, Normal, Medium, SemiBold, Bold), keeping {:?}",
+                        cfg.font_weight
+                    ),
                 );
             }
         },
@@ -680,13 +701,9 @@ fn apply_theme_key(
             None,
             warnings,
         ),
-        "dotactive" => parse_theme_color(
-            val,
-            "DotActive",
-            &mut cfg.theme.dot_active,
-            None,
-            warnings,
-        ),
+        "dotactive" => {
+            parse_theme_color(val, "DotActive", &mut cfg.theme.dot_active, None, warnings)
+        }
         "accentcolor" | "accent" => parse_theme_color(
             val,
             "AccentColor",
@@ -761,11 +778,7 @@ fn apply_theme_key(
     }
 }
 
-fn finalize_config(
-    cfg: &mut DockConfig,
-    tracker: &ParseTracker,
-    _warnings: &mut Vec<String>,
-) {
+fn finalize_config(cfg: &mut DockConfig, tracker: &ParseTracker, _warnings: &mut Vec<String>) {
     // AutoHideMode resolution: explicit AutoHideMode wins over legacy AutoHide.
     cfg.autohide_mode = match tracker.autohide_mode_explicit {
         Some(mode) => mode,

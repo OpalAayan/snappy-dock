@@ -55,7 +55,10 @@ pub fn resolve_socket_paths(
 
     Err(WmError::Io(io::Error::new(
         io::ErrorKind::NotFound,
-        format!("cannot find Hyprland socket for HIS={}", his.to_string_lossy()),
+        format!(
+            "cannot find Hyprland socket for HIS={}",
+            his.to_string_lossy()
+        ),
     )))
 }
 
@@ -104,10 +107,7 @@ pub fn detect_dispatch_syntax_from_responses(
 }
 
 /// Formats a [`WindowAction`] into ordered Hyprland Socket1 dispatch steps.
-pub fn format_dispatch_steps(
-    syntax: DispatchSyntax,
-    action: &WindowAction,
-) -> Vec<DispatchStep> {
+pub fn format_dispatch_steps(syntax: DispatchSyntax, action: &WindowAction) -> Vec<DispatchStep> {
     match action {
         WindowAction::Focus { id } => match syntax {
             DispatchSyntax::Legacy => vec![

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use snappy_core::config::DockConfig;
 
@@ -12,13 +13,23 @@ const FLATPAK_SYSTEM_ICONS: &str = "/var/lib/flatpak/exports/share/icons";
 const USR_SHARE_PIXMAPS: &str = "/usr/share/pixmaps";
 
 const FALLBACK_SUBDIRS: &[(&str, u32, DirectoryType, &str)] = &[
-    ("scalable/apps", 128, DirectoryType::Scalable, "Applications"),
+    (
+        "scalable/apps",
+        128,
+        DirectoryType::Scalable,
+        "Applications",
+    ),
     ("256x256/apps", 256, DirectoryType::Fixed, "Applications"),
     ("128x128/apps", 128, DirectoryType::Fixed, "Applications"),
     ("64x64/apps", 64, DirectoryType::Fixed, "Applications"),
     ("48x48/apps", 48, DirectoryType::Fixed, "Applications"),
     ("32x32/apps", 32, DirectoryType::Fixed, "Applications"),
-    ("scalable/mimetypes", 128, DirectoryType::Scalable, "MimeTypes"),
+    (
+        "scalable/mimetypes",
+        128,
+        DirectoryType::Scalable,
+        "MimeTypes",
+    ),
     ("scalable/places", 128, DirectoryType::Scalable, "Places"),
     ("256x256/mimetypes", 256, DirectoryType::Fixed, "MimeTypes"),
     ("128x128/mimetypes", 128, DirectoryType::Fixed, "MimeTypes"),
@@ -300,16 +311,20 @@ impl IndexTheme {
                 .size
                 .or_else(|| infer_size_from_dir_path(&dir_path))
                 .unwrap_or(48);
-            let min_size = sec.min_size.unwrap_or(if dir_type == DirectoryType::Scalable {
-                1
-            } else {
-                size
-            });
-            let max_size = sec.max_size.unwrap_or(if dir_type == DirectoryType::Scalable {
-                512.max(size)
-            } else {
-                size
-            });
+            let min_size = sec
+                .min_size
+                .unwrap_or(if dir_type == DirectoryType::Scalable {
+                    1
+                } else {
+                    size
+                });
+            let max_size = sec
+                .max_size
+                .unwrap_or(if dir_type == DirectoryType::Scalable {
+                    512.max(size)
+                } else {
+                    size
+                });
 
             directories.push(IconDirEntry {
                 path: dir_path,
@@ -394,6 +409,12 @@ fn infer_size_from_dir_path(path: &str) -> Option<u32> {
     }
 }
 
+#[derive(Debug, Clone)]
+struct CachedThemeDir {
+    theme_dir: PathBuf,
+    index: IndexTheme,
+}
+
 /// Resolves icon names and absolute paths across XDG icon themes and pixmap directories.
 #[derive(Debug, Clone)]
 pub struct IconThemeResolver {
@@ -401,6 +422,7 @@ pub struct IconThemeResolver {
     pixmap_dirs: Vec<PathBuf>,
     theme: String,
     fallback_icon: String,
+    resolved_themes: OnceLock<Vec<CachedThemeDir>>,
 }
 
 impl IconThemeResolver {
@@ -426,6 +448,7 @@ impl IconThemeResolver {
             pixmap_dirs,
             theme: theme.trim().to_string(),
             fallback_icon: fallback.trim().to_string(),
+            resolved_themes: OnceLock::new(),
         }
     }
 
@@ -433,6 +456,7 @@ impl IconThemeResolver {
     pub fn reload_from_config(&mut self, cfg: &DockConfig) {
         self.theme = cfg.icon_theme.trim().to_string();
         self.fallback_icon = cfg.icon_fallback.trim().to_string();
+        self.resolved_themes = OnceLock::new();
     }
 
     /// Returns the configured fallback icon name.
@@ -456,10 +480,19 @@ impl IconThemeResolver {
             return None;
         }
 
-        let theme_chain = self.collect_theme_chain();
-        for theme_name in &theme_chain {
-            if let Some(found) = self.search_in_theme(theme_name, stem, target_px) {
-                return Some(found);
+        let svg_file = format!("{stem}.svg");
+        let png_file = format!("{stem}.png");
+        for entry in self.cached_themes() {
+            for dir_entry in entry.index.ranked_dirs(target_px) {
+                let subdir = entry.theme_dir.join(&dir_entry.path);
+                let svg_path = subdir.join(&svg_file);
+                if svg_path.is_file() {
+                    return Some(svg_path);
+                }
+                let png_path = subdir.join(&png_file);
+                if png_path.is_file() {
+                    return Some(png_path);
+                }
             }
         }
 
@@ -467,7 +500,11 @@ impl IconThemeResolver {
     }
 
     /// Resolves `icon_name_or_path`, falling back to `fallback_icon` if not found.
-    pub fn resolve_with_fallback(&self, icon_name_or_path: &str, target_px: u32) -> Option<PathBuf> {
+    pub fn resolve_with_fallback(
+        &self,
+        icon_name_or_path: &str,
+        target_px: u32,
+    ) -> Option<PathBuf> {
         if let Some(path) = self.resolve_icon_path(icon_name_or_path, target_px) {
             return Some(path);
         }
@@ -477,11 +514,17 @@ impl IconThemeResolver {
         None
     }
 
-    fn collect_theme_chain(&self) -> Vec<String> {
+    fn cached_themes(&self) -> &[CachedThemeDir] {
+        self.resolved_themes
+            .get_or_init(|| self.build_cached_themes())
+    }
+
+    fn build_cached_themes(&self) -> Vec<CachedThemeDir> {
         const MAX_THEME_CHAIN: usize = 64;
         let mut chain = Vec::new();
         let mut visited = HashSet::new();
         let mut queue = VecDeque::new();
+        let mut parsed_indexes: HashMap<PathBuf, Option<IndexTheme>> = HashMap::new();
 
         if !self.theme.is_empty() {
             queue.push_back(self.theme.clone());
@@ -499,13 +542,19 @@ impl IconThemeResolver {
             chain.push(theme_name.clone());
 
             for base_dir in &self.icon_dirs {
-                let index_path = base_dir.join(&theme_name).join("index.theme");
-                if let Some(index) = IndexTheme::from_file(&index_path) {
-                    for parent in index.inherits {
-                        if !visited.contains(&parent)
+                let theme_dir = base_dir.join(&theme_name);
+                if !theme_dir.is_dir() {
+                    continue;
+                }
+                let index = parsed_indexes
+                    .entry(theme_dir.clone())
+                    .or_insert_with(|| IndexTheme::from_file(&theme_dir.join("index.theme")));
+                if let Some(index) = index {
+                    for parent in &index.inherits {
+                        if !visited.contains(parent)
                             && visited.len() + queue.len() < MAX_THEME_CHAIN
                         {
-                            queue.push_back(parent);
+                            queue.push_back(parent.clone());
                         }
                     }
                 }
@@ -516,40 +565,36 @@ impl IconThemeResolver {
             chain.push("hicolor".to_string());
         }
 
-        chain
-    }
-
-    fn search_in_theme(&self, theme_name: &str, stem: &str, target_px: u32) -> Option<PathBuf> {
-        let svg_file = format!("{stem}.svg");
-        let png_file = format!("{stem}.png");
+        let mut cached = Vec::new();
         let mut fallback_index: Option<IndexTheme> = None;
 
-        for base_dir in &self.icon_dirs {
-            let theme_dir = base_dir.join(theme_name);
-            if !theme_dir.is_dir() {
-                continue;
-            }
-
-            let parsed_index = IndexTheme::from_file(&theme_dir.join("index.theme"));
-            let index_ref = match parsed_index.as_ref() {
-                Some(idx) => idx,
-                None => fallback_index.get_or_insert_with(IndexTheme::fallback_standard),
-            };
-
-            for dir_entry in index_ref.ranked_dirs(target_px) {
-                let subdir = theme_dir.join(&dir_entry.path);
-                let svg_path = subdir.join(&svg_file);
-                if svg_path.is_file() {
-                    return Some(svg_path);
+        for theme_name in &chain {
+            for base_dir in &self.icon_dirs {
+                let theme_dir = base_dir.join(theme_name);
+                if !theme_dir.is_dir() {
+                    continue;
                 }
-                let png_path = subdir.join(&png_file);
-                if png_path.is_file() {
-                    return Some(png_path);
+                let parsed = match parsed_indexes.remove(&theme_dir) {
+                    Some(existing) => existing,
+                    None => IndexTheme::from_file(&theme_dir.join("index.theme")),
+                };
+                let mut index = match parsed {
+                    Some(idx) => idx,
+                    None => fallback_index
+                        .get_or_insert_with(IndexTheme::fallback_standard)
+                        .clone(),
+                };
+                // Prune nonexistent directories once so icon lookups avoid redundant stat() calls.
+                index
+                    .directories
+                    .retain(|d| theme_dir.join(&d.path).is_dir());
+                if !index.directories.is_empty() {
+                    cached.push(CachedThemeDir { theme_dir, index });
                 }
             }
         }
 
-        None
+        cached
     }
 
     fn search_in_pixmaps(
@@ -599,7 +644,12 @@ pub fn list_icon_themes_in_dirs(dirs: &[PathBuf]) -> Vec<String> {
             if !path.is_dir() || !path.join("index.theme").is_file() {
                 continue;
             }
-            let Some(name) = entry.file_name().to_str().map(str::trim).map(str::to_string) else {
+            let Some(name) = entry
+                .file_name()
+                .to_str()
+                .map(str::trim)
+                .map(str::to_string)
+            else {
                 continue;
             };
             let lower = name.to_ascii_lowercase();
@@ -864,6 +914,56 @@ Type=Fixed
         assert_eq!(
             listed,
             vec!["Adwaita".to_string(), "Tela-dracula".to_string()]
+        );
+    }
+
+    #[test]
+    fn theme_cache_reuses_index_and_invalidates_on_reload() {
+        let tmp = TempDir::new("cache_reload");
+        let icons_dir = tmp.path.join("icons");
+
+        let theme1_icon = icons_dir.join("ThemeOne/scalable/apps/demo-app.svg");
+        touch(&theme1_icon);
+        fs::write(
+            icons_dir.join("ThemeOne/index.theme"),
+            "[Icon Theme]\nDirectories=scalable/apps,missing/apps\n\n[scalable/apps]\nSize=64\nMinSize=16\nMaxSize=512\nType=Scalable\nContext=Applications\n\n[missing/apps]\nSize=48\nType=Fixed\n",
+        )
+        .unwrap();
+
+        let theme2_icon = icons_dir.join("ThemeTwo/scalable/apps/demo-app.svg");
+        touch(&theme2_icon);
+        fs::write(
+            icons_dir.join("ThemeTwo/index.theme"),
+            "[Icon Theme]\nDirectories=scalable/apps\n\n[scalable/apps]\nSize=64\nMinSize=16\nMaxSize=512\nType=Scalable\nContext=Applications\n",
+        )
+        .unwrap();
+
+        let mut resolver = IconThemeResolver::with_dirs(
+            vec![icons_dir],
+            Vec::new(),
+            "ThemeOne".to_string(),
+            "application-x-executable".to_string(),
+        );
+
+        assert_eq!(
+            resolver.resolve_icon_path("demo-app", 64),
+            Some(theme1_icon.clone())
+        );
+        assert_eq!(resolver.cached_themes().len(), 1);
+        assert_eq!(resolver.cached_themes()[0].index.directories.len(), 1);
+        assert_eq!(
+            resolver.resolve_icon_path("demo-app", 64),
+            Some(theme1_icon)
+        );
+
+        let cfg = DockConfig {
+            icon_theme: "ThemeTwo".to_string(),
+            ..DockConfig::default()
+        };
+        resolver.reload_from_config(&cfg);
+        assert_eq!(
+            resolver.resolve_icon_path("demo-app", 64),
+            Some(theme2_icon)
         );
     }
 }

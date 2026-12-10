@@ -181,15 +181,27 @@ impl ThemePreviewWidget {
 
         let draw_launcher = |snap: &gtk4::Snapshot, lx: f32| {
             if cfg.launcher_hover_bg {
-                let hr = graphene::Rect::new(lx - 1.0, icon_y - item_pad + 1.0, cell + 2.0, cell - 2.0);
-                fill_rounded_rect(snap, &hr, (cell * 0.25).clamp(4.0, 9.0), &launcher_hover_col);
+                let hr =
+                    graphene::Rect::new(lx - 1.0, icon_y - item_pad + 1.0, cell + 2.0, cell - 2.0);
+                fill_rounded_rect(
+                    snap,
+                    &hr,
+                    (cell * 0.25).clamp(4.0, 9.0),
+                    &launcher_hover_col,
+                );
             }
             let cx = lx + cell * 0.5;
             let cy = icon_y + mini_icon * 0.5;
             let step = (mini_icon * 0.23).clamp(4.5, 7.5);
             for gy in -1..=1 {
                 for gx in -1..=1 {
-                    fill_circle(snap, cx + gx as f32 * step, cy + gy as f32 * step, 1.45, &text_col);
+                    fill_circle(
+                        snap,
+                        cx + gx as f32 * step,
+                        cy + gy as f32 * step,
+                        1.45,
+                        &text_col,
+                    );
                 }
             }
         };
@@ -216,7 +228,12 @@ impl ThemePreviewWidget {
                         mini_icon + 4.0,
                         mini_icon + 4.0,
                     );
-                    fill_rounded_rect(snapshot, &hr, (mini_icon * 0.25).clamp(4.0, 9.0), &icon_hover_col);
+                    fill_rounded_rect(
+                        snapshot,
+                        &hr,
+                        (mini_icon * 0.25).clamp(4.0, 9.0),
+                        &icon_hover_col,
+                    );
                 }
             }
 

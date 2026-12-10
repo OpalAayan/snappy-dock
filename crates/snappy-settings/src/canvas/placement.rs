@@ -196,10 +196,21 @@ impl PlacementWidget {
         };
         snapshot.push_rounded_clip(&rounded_rect(&screen, 7.0));
         snapshot.append_color(&screen_bg, &screen);
-        draw_dot_grid(snapshot, &screen, 14.0, 0.9, &rgba_with_alpha(screen_grid, 0.55));
+        draw_dot_grid(
+            snapshot,
+            &screen,
+            14.0,
+            0.9,
+            &rgba_with_alpha(screen_grid, 0.55),
+        );
 
         // 4 clickable edge hit bands
-        for pos in [Position::Top, Position::Bottom, Position::Left, Position::Right] {
+        for pos in [
+            Position::Top,
+            Position::Bottom,
+            Position::Left,
+            Position::Right,
+        ] {
             let zone = edge_zone_rect(&screen, pos);
             let is_hovered = st.hovered == Some(pos);
             let is_active = st.position == pos;
@@ -222,10 +233,16 @@ impl PlacementWidget {
             let t = (idx as f32 + 0.5) / slot_count as f32;
             let (cx, cy) = if is_horiz {
                 let span = (dock_rect.width() - 10.0).max(12.0);
-                (dock_rect.x() + 5.0 + t * span, dock_rect.y() + dock_rect.height() * 0.5)
+                (
+                    dock_rect.x() + 5.0 + t * span,
+                    dock_rect.y() + dock_rect.height() * 0.5,
+                )
             } else {
                 let span = (dock_rect.height() - 10.0).max(12.0);
-                (dock_rect.x() + dock_rect.width() * 0.5, dock_rect.y() + 5.0 + t * span)
+                (
+                    dock_rect.x() + dock_rect.width() * 0.5,
+                    dock_rect.y() + 5.0 + t * span,
+                )
             };
             fill_circle(snapshot, cx, cy, 2.0, &p.on_primary);
         }
@@ -262,7 +279,12 @@ fn monitor_geometry(w: f32, h: f32) -> (graphene::Rect, graphene::Rect) {
     let bx = (w - bw) * 0.5;
     let by = (h - bh) * 0.5;
     let bezel = graphene::Rect::new(bx, by, bw, bh);
-    let screen = graphene::Rect::new(bx + 7.0, by + 7.0, (bw - 14.0).max(20.0), (bh - 14.0).max(20.0));
+    let screen = graphene::Rect::new(
+        bx + 7.0,
+        by + 7.0,
+        (bw - 14.0).max(20.0),
+        (bh - 14.0).max(20.0),
+    );
     (bezel, screen)
 }
 
@@ -270,14 +292,24 @@ fn edge_zone_rect(screen: &graphene::Rect, pos: Position) -> graphene::Rect {
     let strip_v = (screen.height() * 0.25).clamp(16.0, 26.0);
     let strip_h = (screen.width() * 0.19).clamp(22.0, 36.0);
     match pos {
-        Position::Top => graphene::Rect::new(screen.x() + 26.0, screen.y() + 3.0, (screen.width() - 52.0).max(20.0), strip_v),
+        Position::Top => graphene::Rect::new(
+            screen.x() + 26.0,
+            screen.y() + 3.0,
+            (screen.width() - 52.0).max(20.0),
+            strip_v,
+        ),
         Position::Bottom => graphene::Rect::new(
             screen.x() + 26.0,
             screen.y() + screen.height() - strip_v - 3.0,
             (screen.width() - 52.0).max(20.0),
             strip_v,
         ),
-        Position::Left => graphene::Rect::new(screen.x() + 3.0, screen.y() + 18.0, strip_h, (screen.height() - 36.0).max(20.0)),
+        Position::Left => graphene::Rect::new(
+            screen.x() + 3.0,
+            screen.y() + 18.0,
+            strip_h,
+            (screen.height() - 36.0).max(20.0),
+        ),
         Position::Right => graphene::Rect::new(
             screen.x() + screen.width() - strip_h - 3.0,
             screen.y() + 18.0,
@@ -298,7 +330,11 @@ fn dock_bar_rect(
     match position {
         Position::Top | Position::Bottom => {
             let max_len = (screen.width() - pad * 2.0).max(24.0);
-            let len = if full_width { max_len } else { (screen.width() * 0.44).clamp(40.0, max_len) };
+            let len = if full_width {
+                max_len
+            } else {
+                (screen.width() * 0.44).clamp(40.0, max_len)
+            };
             let x = match alignment {
                 Alignment::Start => screen.x() + pad,
                 Alignment::Center => screen.x() + (screen.width() - len) * 0.5,
@@ -313,7 +349,11 @@ fn dock_bar_rect(
         }
         Position::Left | Position::Right => {
             let max_len = (screen.height() - pad * 2.0).max(24.0);
-            let len = if full_width { max_len } else { (screen.height() * 0.54).clamp(28.0, max_len) };
+            let len = if full_width {
+                max_len
+            } else {
+                (screen.height() * 0.54).clamp(28.0, max_len)
+            };
             let y = match alignment {
                 Alignment::Start => screen.y() + pad,
                 Alignment::Center => screen.y() + (screen.height() - len) * 0.5,
@@ -332,7 +372,12 @@ fn dock_bar_rect(
 fn hit_test_edge(w: f32, h: f32, px: f32, py: f32) -> Option<Position> {
     let (_, screen) = monitor_geometry(w, h);
     let pt = graphene::Point::new(px, py);
-    [Position::Top, Position::Bottom, Position::Left, Position::Right]
-        .into_iter()
-        .find(|&pos| edge_zone_rect(&screen, pos).contains_point(&pt))
+    [
+        Position::Top,
+        Position::Bottom,
+        Position::Left,
+        Position::Right,
+    ]
+    .into_iter()
+    .find(|&pos| edge_zone_rect(&screen, pos).contains_point(&pt))
 }

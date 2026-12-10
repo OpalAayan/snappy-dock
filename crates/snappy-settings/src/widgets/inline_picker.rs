@@ -281,9 +281,7 @@ impl InlineThemePicker {
             (st.current_value.clone(), st.themes.clone(), st.palette)
         };
 
-        let exact = themes
-            .iter()
-            .any(|t| t.eq_ignore_ascii_case(&query_raw));
+        let exact = themes.iter().any(|t| t.eq_ignore_ascii_case(&query_raw));
         if !query_raw.is_empty() && !exact {
             self.custom_btn_label
                 .set_text(&format!("Apply custom theme '{query_raw}'"));

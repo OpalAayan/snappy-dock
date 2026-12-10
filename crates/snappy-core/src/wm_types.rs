@@ -124,15 +124,18 @@ mod tests {
         assert!(minimal.focus_window);
         assert!(!minimal.workspaces);
 
-        assert_eq!(WmCapabilities::default(), WmCapabilities {
-            window_geometry: false,
-            toggle_floating: false,
-            toggle_fullscreen: false,
-            move_to_workspace: false,
-            close_window: false,
-            focus_window: false,
-            workspaces: false,
-        });
+        assert_eq!(
+            WmCapabilities::default(),
+            WmCapabilities {
+                window_geometry: false,
+                toggle_floating: false,
+                toggle_fullscreen: false,
+                move_to_workspace: false,
+                close_window: false,
+                focus_window: false,
+                workspaces: false,
+            }
+        );
     }
 
     #[test]

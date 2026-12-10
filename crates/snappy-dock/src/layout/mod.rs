@@ -8,7 +8,7 @@ mod geometry;
 mod global;
 
 pub use geometry::{
-    ALIGN_EXTRA_PAD, DOT_ACTIVE_WIDTH, DOT_OVERFLOW_SIZE, DOT_SIZE, DOT_SPACING, DOCK_PADDING,
+    ALIGN_EXTRA_PAD, DOCK_PADDING, DOT_ACTIVE_WIDTH, DOT_OVERFLOW_SIZE, DOT_SIZE, DOT_SPACING,
     DisplayItem, DockLayout, DotMark, EDGE_TRIGGER_SIZE, FRect, HitKind, HitResult, INDICATOR_GAP,
     ITEM_PADDING, ItemLayout, SIDE_DOT_SPACING, build_display_items, curve_params_for_config,
 };

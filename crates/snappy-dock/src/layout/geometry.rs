@@ -152,7 +152,8 @@ impl DockLayout {
         } else {
             (item_extent, item_extent + DOT_SIZE + INDICATOR_GAP)
         };
-        let cross_axis_thickness = (if vertical { cell_w } else { cell_h } + DOCK_PADDING * 2) as u32;
+        let cross_axis_thickness =
+            (if vertical { cell_w } else { cell_h } + DOCK_PADDING * 2) as u32;
 
         if items.is_empty() {
             let (surface_width, surface_height) = if cfg.full_width {
@@ -289,9 +290,7 @@ impl DockLayout {
             );
             let dots = match &item {
                 DisplayItem::Launcher => Vec::new(),
-                DisplayItem::App(app) => {
-                    compute_dots(cfg.position, cell_rect, icon_bg_rect, app)
-                }
+                DisplayItem::App(app) => compute_dots(cfg.position, cell_rect, icon_bg_rect, app),
             };
 
             laid_out.push(ItemLayout {
@@ -388,7 +387,11 @@ fn compute_content_origin(
             match cfg.alignment {
                 Alignment::Start => (cfg.margins.top as i32) + DOCK_PADDING + ALIGN_EXTRA_PAD,
                 Alignment::End => {
-                    surface_h - content_h - (cfg.margins.bottom as i32) - DOCK_PADDING - ALIGN_EXTRA_PAD
+                    surface_h
+                        - content_h
+                        - (cfg.margins.bottom as i32)
+                        - DOCK_PADDING
+                        - ALIGN_EXTRA_PAD
                 }
                 Alignment::Center => (surface_h - content_h) / 2,
             }
@@ -403,7 +406,11 @@ fn compute_content_origin(
             match cfg.alignment {
                 Alignment::Start => (cfg.margins.left as i32) + DOCK_PADDING + ALIGN_EXTRA_PAD,
                 Alignment::End => {
-                    surface_w - content_w - (cfg.margins.right as i32) - DOCK_PADDING - ALIGN_EXTRA_PAD
+                    surface_w
+                        - content_w
+                        - (cfg.margins.right as i32)
+                        - DOCK_PADDING
+                        - ALIGN_EXTRA_PAD
                 }
                 Alignment::Center => (surface_w - content_w) / 2,
             }
@@ -708,8 +715,14 @@ mod tests {
         cfg.position = Position::Right;
         let right = DockLayout::compute(&cfg, items, None);
         assert_eq!(right.items[1].icon_bg_rect, Rect::new(6, 68, 58, 58));
-        assert_eq!(right.items[1].dots[0].rect, FRect::new(68.0, 92.0, 4.0, 4.0));
-        assert_eq!(right.items[1].dots[1].rect, FRect::new(68.0, 98.0, 4.0, 4.0));
+        assert_eq!(
+            right.items[1].dots[0].rect,
+            FRect::new(68.0, 92.0, 4.0, 4.0)
+        );
+        assert_eq!(
+            right.items[1].dots[1].rect,
+            FRect::new(68.0, 98.0, 4.0, 4.0)
+        );
     }
 
     #[test]
@@ -752,7 +765,10 @@ mod tests {
 
     #[test]
     fn full_width_alignments_horizontal_and_vertical() {
-        let items = vec![DisplayItem::Launcher, DisplayItem::App(make_app("kitty", 1, false))];
+        let items = vec![
+            DisplayItem::Launcher,
+            DisplayItem::App(make_app("kitty", 1, false)),
+        ];
 
         let mut cfg = DockConfig {
             full_width: true,
@@ -955,12 +971,7 @@ mod tests {
         let top_hotspot = top.edge_hotspot_rect(Position::Top);
         assert_eq!(
             top_hotspot,
-            Rect::new(
-                top.pill_rect.x,
-                0,
-                top.pill_rect.width,
-                EDGE_TRIGGER_SIZE,
-            )
+            Rect::new(top.pill_rect.x, 0, top.pill_rect.width, EDGE_TRIGGER_SIZE,)
         );
         assert!(top_hotspot.width < top.surface_width as i32);
 
@@ -1003,7 +1014,12 @@ mod tests {
         let fw = DockLayout::compute(&cfg, items, Some((1920, 100)));
         assert_eq!(
             fw.edge_hotspot_rect(Position::Bottom),
-            Rect::new(0, fw.surface_height as i32 - EDGE_TRIGGER_SIZE, 1920, EDGE_TRIGGER_SIZE)
+            Rect::new(
+                0,
+                fw.surface_height as i32 - EDGE_TRIGGER_SIZE,
+                1920,
+                EDGE_TRIGGER_SIZE
+            )
         );
     }
 }

@@ -8,7 +8,9 @@ use std::time::Duration;
 use snappy_core::config::default_config_path;
 use snappy_core::state::default_pinned_path;
 
-use snappy_dock::ipc::{ControlCommand, default_control_socket_path, send_control_command, send_control_command_at};
+use snappy_dock::ipc::{
+    ControlCommand, default_control_socket_path, send_control_command, send_control_command_at,
+};
 
 const RESTART_WAIT_STEPS: usize = 40;
 const RESTART_WAIT_STEP: Duration = Duration::from_millis(50);
@@ -69,11 +71,19 @@ where
                     mode: CliMode::Version,
                 });
             }
-            "reload" | "--reload" => set_mode(&mut mode, CliMode::Control(ControlCommand::Reload), arg)?,
+            "reload" | "--reload" => {
+                set_mode(&mut mode, CliMode::Control(ControlCommand::Reload), arg)?
+            }
             "restart" | "--restart" | "-r" => set_mode(&mut mode, CliMode::Restart, arg)?,
-            "status" | "--status" | "-s" => set_mode(&mut mode, CliMode::Control(ControlCommand::Status), arg)?,
-            "toggle" | "--toggle" | "-t" => set_mode(&mut mode, CliMode::Control(ControlCommand::Toggle), arg)?,
-            "kill" | "--kill" | "-k" => set_mode(&mut mode, CliMode::Control(ControlCommand::Kill), arg)?,
+            "status" | "--status" | "-s" => {
+                set_mode(&mut mode, CliMode::Control(ControlCommand::Status), arg)?
+            }
+            "toggle" | "--toggle" | "-t" => {
+                set_mode(&mut mode, CliMode::Control(ControlCommand::Toggle), arg)?
+            }
+            "kill" | "--kill" | "-k" => {
+                set_mode(&mut mode, CliMode::Control(ControlCommand::Kill), arg)?
+            }
             "config" | "--config" | "-c" => set_mode(&mut mode, CliMode::ShowConfig, arg)?,
             "--config-gui" | "-g" | "--gui" | "settings" => {
                 set_mode(&mut mode, CliMode::ConfigGui, arg)?
@@ -357,7 +367,9 @@ mod tests {
             CliMode::ShowConfig
         );
         assert_eq!(
-            parse_args_from(["--config-gui"], 0).expect("--config-gui").mode,
+            parse_args_from(["--config-gui"], 0)
+                .expect("--config-gui")
+                .mode,
             CliMode::ConfigGui
         );
         assert_eq!(

@@ -107,10 +107,7 @@ fn configure_popup_positioner(
     logical_size: (u32, u32),
 ) {
     let (anchor, gravity, offset, constraint) = popup_positioner_params(pos);
-    positioner.set_size(
-        logical_size.0.max(1) as i32,
-        logical_size.1.max(1) as i32,
-    );
+    positioner.set_size(logical_size.0.max(1) as i32, logical_size.1.max(1) as i32);
     positioner.set_anchor_rect(
         anchor_rect.x,
         anchor_rect.y,
@@ -157,14 +154,34 @@ impl<V: DockView + 'static> WaylandDock<V> {
         self.tooltip_popup = None;
     }
 
+    /// Refreshes any open popups or dock surfaces that were deferred while `TextEngine` warmed up.
+    pub fn on_text_engine_ready(&mut self) {
+        if self.menu_popup.as_ref().is_some_and(|p| p.configured) {
+            self.render_active_popup(PopupContentKind::ContextMenu);
+        }
+        if self.tooltip_popup.as_ref().is_some_and(|p| p.configured) {
+            self.render_active_popup(PopupContentKind::Tooltip);
+        } else if self.menu_popup.is_none()
+            && self.tooltip_popup.is_none()
+            && self.tooltip_timer.is_none()
+            && let Some((out, pending_idx)) = self.tooltip_pending_item.clone()
+            && let Some((idx, launch)) = self.view.hovered_tooltip_target(&out)
+            && idx == pending_idx
+        {
+            self.open_popup(PopupContentKind::Tooltip, &out, launch, None);
+        }
+        if self.view.needs_text_for_dock_surface() {
+            self.redraw_all();
+        }
+    }
+
     pub(super) fn schedule_tooltip_check(&mut self, output_name: &str) {
         if self.menu_popup.is_some() {
             self.cancel_tooltip_timer_and_hide();
             return;
         }
 
-        let target = self.view.hovered_tooltip_target(output_name);
-        let Some((item_idx, _)) = target else {
+        let Some(item_idx) = self.view.hovered_item_index(output_name) else {
             self.cancel_tooltip_timer_and_hide();
             return;
         };
@@ -217,6 +234,12 @@ impl<V: DockView + 'static> WaylandDock<V> {
         launch: PopupLaunch,
         grab: Option<(&wl_seat::WlSeat, u32)>,
     ) {
+        match kind {
+            PopupContentKind::Tooltip => self.tooltip_popup = None,
+            PopupContentKind::ContextMenu => self.menu_popup = None,
+        }
+        self.prune_stale_pointer_surfaces();
+
         let Some(parent_surface) = self.surfaces.iter().find(|s| s.output_name == output_name)
         else {
             return;
@@ -281,6 +304,13 @@ impl<V: DockView + 'static> WaylandDock<V> {
             SurfaceKind::Wlr(wlr_layer) => wlr_layer.get_popup(popup.xdg_popup()),
             _ => {
                 tracing::warn!("Unsupported layer surface kind for get_popup");
+                if let Some(fs) = fractional_scale_obj {
+                    fs.destroy();
+                }
+                if let Some(vp) = viewport {
+                    vp.destroy();
+                }
+                return;
             }
         }
 
@@ -419,16 +449,17 @@ impl<V: DockView + 'static> WaylandDock<V> {
         let frame_bytes = (phys_h as usize).saturating_mul(stride as usize);
         ensure_pool_bounded(&mut active.pool, frame_bytes, &self.shm);
 
-        let (buffer, canvas) = match active
-            .pool
-            .create_buffer(w_i32, h_i32, stride_i32, wl_shm::Format::Argb8888)
-        {
-            Ok(pair) => pair,
-            Err(err) => {
-                tracing::warn!("Failed to create wl_shm buffer for popup: {err}");
-                return;
-            }
-        };
+        let (buffer, canvas) =
+            match active
+                .pool
+                .create_buffer(w_i32, h_i32, stride_i32, wl_shm::Format::Argb8888)
+            {
+                Ok(pair) => pair,
+                Err(err) => {
+                    tracing::warn!("Failed to create wl_shm buffer for popup: {err}");
+                    return;
+                }
+            };
 
         match active.kind {
             PopupContentKind::Tooltip => {

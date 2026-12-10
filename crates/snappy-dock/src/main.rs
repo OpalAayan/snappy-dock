@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Duration;
 
+use calloop::channel;
 use calloop::generic::Generic;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken};
@@ -25,8 +26,11 @@ use snappy_core::state::{DockState, default_pinned_path};
 use snappy_wm::{HyprlandBackend, WmBackend, WmError};
 use tracing_subscriber::EnvFilter;
 
-use snappy_dock::ipc::{ControlBindError, ControlCommand, ControlServer, default_control_socket_path};
+use snappy_dock::ipc::{
+    ControlBindError, ControlCommand, ControlServer, default_control_socket_path,
+};
 use snappy_dock::systemd;
+use snappy_dock::text::TextEngine;
 use snappy_dock::watcher::ConfigWatcher;
 use snappy_dock::wayland::WaylandDock;
 
@@ -85,7 +89,9 @@ fn install_signal_handlers() {
 
 fn init_logging(verbosity: u8) {
     let default_level = match verbosity {
-        0 => "warn,snappy_dock=info,snappy_wm=info,snappy_core=warn,snappy_icons=warn,usvg=error,resvg=error",
+        0 => {
+            "warn,snappy_dock=info,snappy_wm=info,snappy_core=warn,snappy_icons=warn,usvg=error,resvg=error"
+        }
         1 => "info,snappy_core=debug,snappy_wm=debug,snappy_icons=debug,snappy_dock=debug",
         _ => "info,snappy_core=trace,snappy_wm=trace,snappy_icons=trace,snappy_dock=trace",
     };
@@ -155,6 +161,14 @@ impl SignalSelfPipe {
 
 impl Drop for SignalSelfPipe {
     fn drop(&mut self) {
+        // Restore default dispositions before invalidating the pipe fd so an
+        // in-flight signal cannot invoke `handle_signal` against a closed fd.
+        // SAFETY: `SIG_DFL` is always valid for these standard POSIX signals.
+        unsafe {
+            let _ = libc::signal(libc::SIGINT, libc::SIG_DFL);
+            let _ = libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            let _ = libc::signal(libc::SIGHUP, libc::SIG_DFL);
+        }
         let _ = SIGNAL_PIPE_WRITE_FD.compare_exchange(
             self.write_fd.as_raw_fd(),
             -1,
@@ -224,6 +238,7 @@ fn sync_floating_poll_timer(
                 if dock.view_mut().state.apply_snapshot(snap) {
                     dock.view_mut().rebuild_items(false);
                     dock.redraw_all();
+                    dock.refresh_active_menu();
                 }
                 apply_dodge_overlaps(dock);
             }
@@ -273,7 +288,11 @@ fn register_hypr_socket_source(
             Err(WmError::NotConnected) => {
                 tracing::warn!("Hyprland Socket2 disconnected; scheduling reconnect");
                 *hypr_slot.borrow_mut() = None;
-                schedule_hypr_reconnect(&handle_clone, Rc::clone(&poll_token), Rc::clone(&hypr_slot));
+                schedule_hypr_reconnect(
+                    &handle_clone,
+                    Rc::clone(&poll_token),
+                    Rc::clone(&hypr_slot),
+                );
                 Ok(PostAction::Remove)
             }
             Err(err) => {
@@ -444,6 +463,22 @@ fn run_wayland_dock() -> Result<(), String> {
         ControlBindError::Io(e) => format!("control socket error: {e}"),
     })?;
 
+    // Warm up cosmic-text's FontSystem in the background so startup never blocks
+    // initial Wayland frame commits or first-hover input events on the main thread.
+    let (text_tx, text_rx) = channel::channel::<TextEngine>();
+    let mut text_rx = match std::thread::Builder::new()
+        .name("snappy-font-init".to_string())
+        .spawn(move || {
+            let engine = TextEngine::new();
+            let _ = text_tx.send(engine);
+        }) {
+        Ok(_) => Some(text_rx),
+        Err(err) => {
+            tracing::warn!("Failed to spawn TextEngine warmup thread: {err}");
+            None
+        }
+    };
+
     let mut state = DockState::new();
     if let Some(ref p_path) = pinned_path
         && let Err(err) = state.load_pinned_from_path(p_path)
@@ -465,7 +500,10 @@ fn run_wayland_dock() -> Result<(), String> {
         state.windows.len()
     );
 
-    let app = DockApp::new(cfg, config_path, pinned_path, state, backend);
+    let mut app = DockApp::new(cfg, config_path, pinned_path, state, backend);
+    if text_rx.is_some() {
+        app.set_text_engine_loading(true);
+    }
     let (conn, event_queue, mut dock) = WaylandDock::connect(app)?;
 
     let mut event_loop: EventLoop<'static, WaylandDock<DockApp>> =
@@ -476,6 +514,36 @@ fn run_wayland_dock() -> Result<(), String> {
     let poll_token: SharedToken = Rc::new(RefCell::new(None));
     let hypr_token: SharedToken = Rc::new(RefCell::new(None));
     let ipc_token: SharedToken = Rc::new(RefCell::new(None));
+    let text_chan_token: SharedToken = Rc::new(RefCell::new(None));
+
+    if let Some(rx) = text_rx.take() {
+        let text_handle = handle.clone();
+        let text_slot = Rc::clone(&text_chan_token);
+        match handle.insert_source(rx, move |event, _, dock| match event {
+            channel::Event::Msg(engine) => {
+                if let Some(tok) = text_slot.borrow_mut().take() {
+                    text_handle.remove(tok);
+                }
+                tracing::debug!("Background TextEngine initialization finished");
+                dock.view_mut().install_text_engine(engine);
+                dock.on_text_engine_ready();
+            }
+            channel::Event::Closed => {
+                if let Some(tok) = text_slot.borrow_mut().take() {
+                    text_handle.remove(tok);
+                }
+                dock.view_mut().set_text_engine_loading(false);
+            }
+        }) {
+            Ok(tok) => {
+                *text_chan_token.borrow_mut() = Some(tok);
+            }
+            Err(err) => {
+                tracing::warn!("Failed to register TextEngine warmup channel: {err}");
+                dock.view_mut().set_text_engine_loading(false);
+            }
+        }
+    }
 
     sync_floating_poll_timer(&handle, &dock, &poll_token);
 
@@ -655,6 +723,9 @@ fn run_wayland_dock() -> Result<(), String> {
     if let Some(tok) = poll_token.borrow_mut().take() {
         handle.remove(tok);
     }
+    if let Some(tok) = text_chan_token.borrow_mut().take() {
+        handle.remove(tok);
+    }
     if loop_error.is_none() {
         let _ = event_loop.dispatch(Some(Duration::ZERO), &mut dock);
     }
@@ -696,8 +767,7 @@ fn main() -> ExitCode {
         CliMode::Control(cmd) => return cli::run_control_command(cmd),
         CliMode::Probe { once } => {
             init_logging(opts.verbosity);
-            if let Err(err) = probe::run_probe(once, &SHUTDOWN_REQUESTED, install_signal_handlers)
-            {
+            if let Err(err) = probe::run_probe(once, &SHUTDOWN_REQUESTED, install_signal_handlers) {
                 eprintln!("snappy-dock: {err}");
                 return ExitCode::FAILURE;
             }
@@ -736,13 +806,7 @@ mod tests {
         let mut buf = [0u8; 16];
         loop {
             // SAFETY: `fd` is a valid non-blocking pipe read descriptor.
-            let n = unsafe {
-                libc::read(
-                    fd,
-                    buf.as_mut_ptr().cast::<libc::c_void>(),
-                    buf.len(),
-                )
-            };
+            let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast::<libc::c_void>(), buf.len()) };
             if n <= 0 {
                 break;
             }

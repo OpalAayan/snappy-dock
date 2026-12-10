@@ -63,7 +63,9 @@ impl Page {
             Self::Layout => "Screen placement, auto-hide behavior, exclusive zone, and margins",
             Self::Snappy => "Magnification wave curve, hover physics, and neighbor spacing",
             Self::Appearance => "Theme presets, icons, typography, and custom dock/menu colors",
-            Self::Launcher => "App launcher button, hover highlights, workspaces, and compositor IPC",
+            Self::Launcher => {
+                "App launcher button, hover highlights, workspaces, and compositor IPC"
+            }
             Self::Pinned => "Manage pinned order, add installed apps, and set icon overrides",
         }
     }
@@ -386,9 +388,7 @@ impl NumericField {
         match self {
             Self::HotspotDelay => (0, 3000),
             Self::ExclusiveZonePx => (16, 160),
-            Self::MarginBottom | Self::MarginTop | Self::MarginLeft | Self::MarginRight => {
-                (0, 100)
-            }
+            Self::MarginBottom | Self::MarginTop | Self::MarginLeft | Self::MarginRight => (0, 100),
             Self::Spread => (1, 6),
             Self::IconSpacing => (0, 24),
             Self::IconSize => (16, 128),
@@ -1056,7 +1056,11 @@ mod tests {
         let mut model = SettingsModel::for_test(DockConfig::default(), Vec::new());
         assert!(model.set_icon_override("  FireFox  ", "firefox-nightly"));
         assert_eq!(
-            model.config.icon_overrides.get("firefox").map(String::as_str),
+            model
+                .config
+                .icon_overrides
+                .get("firefox")
+                .map(String::as_str),
             Some("firefox-nightly")
         );
         assert!(model.remove_icon_override("FIREFOX"));
@@ -1141,7 +1145,11 @@ mod tests {
             Some("vscode")
         );
         assert_eq!(
-            model.config.icon_overrides.get("firefox").map(String::as_str),
+            model
+                .config
+                .icon_overrides
+                .get("firefox")
+                .map(String::as_str),
             Some("firefox-nightly")
         );
         assert!(!model.config.icon_overrides.contains_key("kitty"));

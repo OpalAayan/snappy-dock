@@ -3,6 +3,8 @@ name = "snappy-wm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Window manager backends (Hyprland Socket1/Socket2) and detached launcher for Snappy Dock"
 
 [dependencies]
 snappy-core = { workspace = true }

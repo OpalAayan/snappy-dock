@@ -26,7 +26,11 @@ pub fn desktop_search_dirs(
     let non_empty_xdg_home = xdg_data_home.filter(|v| !v.is_empty());
 
     if let Some(data_home) = non_empty_xdg_home {
-        push_unique(&mut dirs, &mut seen, PathBuf::from(data_home).join("applications"));
+        push_unique(
+            &mut dirs,
+            &mut seen,
+            PathBuf::from(data_home).join("applications"),
+        );
     } else if let Some(home_dir) = non_empty_home {
         push_unique(
             &mut dirs,
@@ -44,7 +48,11 @@ pub fn desktop_search_dirs(
         .unwrap_or(DEFAULT_XDG_DATA_DIRS);
 
     for entry in data_dirs.split(':').filter(|s| !s.is_empty()) {
-        push_unique(&mut dirs, &mut seen, PathBuf::from(entry).join("applications"));
+        push_unique(
+            &mut dirs,
+            &mut seen,
+            PathBuf::from(entry).join("applications"),
+        );
     }
 
     push_unique(&mut dirs, &mut seen, PathBuf::from(FLATPAK_SYSTEM_APPS));

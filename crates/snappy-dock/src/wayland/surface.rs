@@ -30,7 +30,7 @@ use wayland_protocols::wp::{
 };
 
 use super::hidpi::compute_physical_buffer_size;
-use super::{DockView, SurfaceMetrics, WaylandDock};
+use super::{DockView, PopupContentKind, SurfaceMetrics, WaylandDock};
 
 const LAYER_NAMESPACE: &str = "snappy-dock";
 
@@ -276,10 +276,18 @@ impl<V: DockView + 'static> WaylandDock<V> {
             layer.set_margin(top, right, bottom, left);
             layer.set_exclusive_zone(ez);
             layer.set_size(new_requested.0, new_requested.1);
+            let old_req = self.surfaces[idx].requested_size;
+            let axis_mode_changed =
+                (old_req.0 == 0, old_req.1 == 0) != (new_requested.0 == 0, new_requested.1 == 0);
+            if axis_mode_changed {
+                self.surfaces[idx].configured_size = None;
+            }
             self.surfaces[idx].requested_size = new_requested;
             self.surfaces[idx].last_input_rect = None;
 
-            if self.surfaces[idx].configured {
+            if axis_mode_changed && (new_requested.0 == 0 || new_requested.1 == 0) {
+                self.surfaces[idx].layer.commit();
+            } else if self.surfaces[idx].configured {
                 self.schedule_draw(idx);
             } else {
                 self.surfaces[idx].layer.commit();
@@ -367,15 +375,25 @@ impl<V: DockView + 'static> WaylandDock<V> {
         layer.set_size(requested_size.0, requested_size.1);
         layer.commit();
 
+        let initial_fractional_scale = if viewport.is_some() && fractional_scale_obj.is_some() {
+            self.view
+                .initial_output_scale(&output_name)
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .map(|s| s.max(0.5))
+        } else {
+            None
+        };
+        let initial_effective_scale = initial_fractional_scale.unwrap_or(scale_factor as f64);
+
         tracing::info!(
-            "Created layer surface for output {output_name} (scale={scale_factor}, size={requested_size:?})"
+            "Created layer surface for output {output_name} (scale={scale_factor}, initial_effective_scale={initial_effective_scale:.2}, size={requested_size:?})"
         );
 
         self.surfaces.push(OutputDockSurface {
             output,
             output_name: output_name.clone(),
             scale_factor,
-            fractional_scale: None,
+            fractional_scale: initial_fractional_scale,
             viewport,
             fractional_scale_obj,
             layer,
@@ -390,7 +408,7 @@ impl<V: DockView + 'static> WaylandDock<V> {
         });
 
         self.view
-            .on_output_scale_changed(&output_name, scale_factor as f64);
+            .on_output_scale_changed(&output_name, initial_effective_scale);
         if self.loop_handle.is_some() {
             let idx = self.surfaces.len().saturating_sub(1);
             let action = self.view.on_output_added(&output_name);
@@ -520,6 +538,29 @@ impl<V: DockView + 'static> WaylandDock<V> {
             .position(|s| s.layer.wl_surface() == surface)
     }
 
+    fn cleanup_removed_output_state(&mut self, name: &str) {
+        self.cancel_output_timers_for(name);
+        let tooltip_matches = self
+            .tooltip_popup
+            .as_ref()
+            .is_some_and(|p| p.output_name == name)
+            || self
+                .tooltip_pending_item
+                .as_ref()
+                .is_some_and(|(o, _)| o == name);
+        if tooltip_matches {
+            self.cancel_tooltip_timer_and_hide();
+        }
+        if self
+            .menu_popup
+            .as_ref()
+            .is_some_and(|p| p.output_name == name)
+        {
+            self.close_menu_popup();
+        }
+        self.view.on_output_removed(name);
+    }
+
     fn remove_surfaces_matching<F>(&mut self, mut predicate: F)
     where
         F: FnMut(&OutputDockSurface) -> bool,
@@ -537,26 +578,7 @@ impl<V: DockView + 'static> WaylandDock<V> {
         }
 
         for name in &removed_names {
-            self.cancel_output_timers_for(name);
-            let tooltip_matches = self
-                .tooltip_popup
-                .as_ref()
-                .is_some_and(|p| &p.output_name == name)
-                || self
-                    .tooltip_pending_item
-                    .as_ref()
-                    .is_some_and(|(o, _)| o == name);
-            if tooltip_matches {
-                self.cancel_tooltip_timer_and_hide();
-            }
-            if self
-                .menu_popup
-                .as_ref()
-                .is_some_and(|p| &p.output_name == name)
-            {
-                self.close_menu_popup();
-            }
-            self.view.on_output_removed(name);
+            self.cleanup_removed_output_state(name);
         }
         self.prune_stale_pointer_surfaces();
     }
@@ -571,6 +593,28 @@ impl<V: DockView + 'static> CompositorHandler for WaylandDock<V> {
         new_factor: i32,
     ) {
         let scale = new_factor.max(1);
+        if let Some(ref mut active) = self.tooltip_popup
+            && active.popup.wl_surface() == surface
+        {
+            if active.scale_factor != scale {
+                active.scale_factor = scale;
+                if active.fractional_scale.is_none() && active.configured {
+                    self.render_active_popup(PopupContentKind::Tooltip);
+                }
+            }
+            return;
+        }
+        if let Some(ref mut active) = self.menu_popup
+            && active.popup.wl_surface() == surface
+        {
+            if active.scale_factor != scale {
+                active.scale_factor = scale;
+                if active.fractional_scale.is_none() && active.configured {
+                    self.render_active_popup(PopupContentKind::ContextMenu);
+                }
+            }
+            return;
+        }
         let Some(idx) = self.surface_index_for_wl(surface) else {
             return;
         };
@@ -609,6 +653,14 @@ impl<V: DockView + 'static> CompositorHandler for WaylandDock<V> {
         let dt = compute_frame_dt(self.surfaces[idx].last_frame_time_ms, time);
         self.surfaces[idx].last_frame_time_ms = Some(time);
         self.render_and_commit(idx, Some(dt));
+        if self.pointer_surface.as_ref() == Some(surface)
+            && self.tooltip_popup.is_none()
+            && self.tooltip_timer.is_none()
+            && self.menu_popup.is_none()
+            && let Some(output_name) = self.surfaces.get(idx).map(|s| s.output_name.clone())
+        {
+            self.schedule_tooltip_check(&output_name);
+        }
     }
 
     fn surface_enter(
@@ -654,8 +706,34 @@ impl<V: DockView + 'static> OutputHandler for WaylandDock<V> {
         let Some(idx) = self.surfaces.iter().position(|s| s.output == output) else {
             return;
         };
-        self.surfaces[idx].output_name = new_name.clone();
-        if self.surfaces[idx].scale_factor != new_scale {
+        let old_name = self.surfaces[idx].output_name.clone();
+        if old_name != new_name {
+            self.cleanup_removed_output_state(&old_name);
+            self.surfaces[idx].output_name = new_name.clone();
+            self.surfaces[idx].scale_factor = new_scale;
+            if self.surfaces[idx].fractional_scale.is_none()
+                && self.surfaces[idx].viewport.is_some()
+                && self.surfaces[idx].fractional_scale_obj.is_some()
+            {
+                self.surfaces[idx].fractional_scale = self
+                    .view
+                    .initial_output_scale(&new_name)
+                    .filter(|s| s.is_finite() && *s > 0.0)
+                    .map(|s| s.max(0.5));
+            }
+            let effective_scale = self.surfaces[idx]
+                .fractional_scale
+                .unwrap_or(new_scale as f64);
+            self.view
+                .on_output_scale_changed(&new_name, effective_scale);
+            if self.loop_handle.is_some() {
+                let action = self.view.on_output_added(&new_name);
+                self.apply_pointer_action(idx, &new_name, action);
+            }
+            if self.surfaces[idx].configured {
+                self.schedule_draw(idx);
+            }
+        } else if self.surfaces[idx].scale_factor != new_scale {
             self.surfaces[idx].scale_factor = new_scale;
             if self.surfaces[idx].fractional_scale.is_none() {
                 self.view

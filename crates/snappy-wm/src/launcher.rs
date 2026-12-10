@@ -248,10 +248,10 @@ pub fn spawn_detached(cmd: &str) -> Result<(), WmError> {
     // nor grandchild performs any heap allocations, locks, or non-async-signal-safe calls.
     let sh_path = CString::new("/bin/sh")
         .map_err(|e| WmError::LaunchFailed(format!("invalid shell path: {e}")))?;
-    let arg0 = CString::new("sh")
-        .map_err(|e| WmError::LaunchFailed(format!("invalid argv[0]: {e}")))?;
-    let arg1 = CString::new("-c")
-        .map_err(|e| WmError::LaunchFailed(format!("invalid argv[1]: {e}")))?;
+    let arg0 =
+        CString::new("sh").map_err(|e| WmError::LaunchFailed(format!("invalid argv[0]: {e}")))?;
+    let arg1 =
+        CString::new("-c").map_err(|e| WmError::LaunchFailed(format!("invalid argv[1]: {e}")))?;
     let arg2 = CString::new(trimmed)
         .map_err(|e| WmError::LaunchFailed(format!("command contains NUL byte: {e}")))?;
     let dev_null = CString::new("/dev/null")
@@ -260,11 +260,15 @@ pub fn spawn_detached(cmd: &str) -> Result<(), WmError> {
         .filter(|v| !v.is_empty())
         .and_then(|v| CString::new(v.as_os_str().as_bytes()).ok());
 
-    let argv = [arg0.as_ptr(), arg1.as_ptr(), arg2.as_ptr(), std::ptr::null()];
+    let argv = [
+        arg0.as_ptr(),
+        arg1.as_ptr(),
+        arg2.as_ptr(),
+        std::ptr::null(),
+    ];
 
     let env_cstrs = filter_env_entries(std::env::vars_os());
-    let mut env_ptrs: Vec<*const libc::c_char> =
-        Vec::with_capacity(env_cstrs.len() + 1);
+    let mut env_ptrs: Vec<*const libc::c_char> = Vec::with_capacity(env_cstrs.len() + 1);
     for entry in &env_cstrs {
         env_ptrs.push(entry.as_ptr());
     }
@@ -343,7 +347,11 @@ pub fn spawn_detached(cmd: &str) -> Result<(), WmError> {
         )));
     }
 
-    tracing::info!(cmd = trimmed, intermediate_pid = pid, "Launched detached command");
+    tracing::info!(
+        cmd = trimmed,
+        intermediate_pid = pid,
+        "Launched detached command"
+    );
     Ok(())
 }
 
@@ -361,10 +369,7 @@ pub fn launch_class_in_dirs(class_name: &str, dirs: &[PathBuf]) -> Result<(), Wm
 
     let content = fs::read_to_string(&desktop_path)?;
     let exec_raw = extract_desktop_exec(&content).ok_or_else(|| {
-        WmError::LaunchFailed(format!(
-            "no Exec= entry in '{}'",
-            desktop_path.display()
-        ))
+        WmError::LaunchFailed(format!("no Exec= entry in '{}'", desktop_path.display()))
     })?;
 
     let cmd = strip_field_codes(&exec_raw);
@@ -437,7 +442,8 @@ mod tests {
             ]
         );
 
-        let fallback_dirs = desktop_search_dirs(None, Some(OsStr::new("")), Some(OsStr::new("/home/u")));
+        let fallback_dirs =
+            desktop_search_dirs(None, Some(OsStr::new("")), Some(OsStr::new("/home/u")));
         assert_eq!(
             fallback_dirs,
             vec![
@@ -465,10 +471,7 @@ StartupWMClass=firefox
 [Desktop Action private]
 Exec=firefox --private-window
 ";
-        assert_eq!(
-            extract_desktop_exec(content).as_deref(),
-            Some("firefox %U")
-        );
+        assert_eq!(extract_desktop_exec(content).as_deref(), Some("firefox %U"));
 
         let only_action = "\
 [Desktop Action foo]
@@ -538,10 +541,7 @@ Exec=wrong
 
     #[test]
     fn spawn_detached_rejects_empty_and_runs_command() {
-        assert!(matches!(
-            spawn_detached(""),
-            Err(WmError::LaunchFailed(_))
-        ));
+        assert!(matches!(spawn_detached(""), Err(WmError::LaunchFailed(_))));
         assert!(matches!(
             spawn_detached("   "),
             Err(WmError::LaunchFailed(_))

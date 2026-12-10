@@ -149,7 +149,11 @@ fn print_state_dump(
             );
         }
     }
-    probe_ln!(&mut out, "IconCache rasterize_count={}", cache.rasterize_count());
+    probe_ln!(
+        &mut out,
+        "IconCache rasterize_count={}",
+        cache.rasterize_count()
+    );
     probe_ln!(&mut out);
 
     Ok(true)

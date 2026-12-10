@@ -6,7 +6,9 @@ use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 use gtk4::{gdk, glib, graphene, pango};
 
-use crate::canvas::{TextAlign, draw_pango_text, fill_circle, fill_rounded_rect, stroke_line, stroke_rounded_rect};
+use crate::canvas::{
+    TextAlign, draw_pango_text, fill_circle, fill_rounded_rect, stroke_line, stroke_rounded_rect,
+};
 use crate::controller::AppController;
 use crate::model::NumericField;
 use crate::theme::{Palette, rgba_with_alpha};
@@ -461,11 +463,7 @@ impl M3SliderWidget {
         } else {
             p.surface_high
         };
-        let thumb_col = if st.enabled {
-            st.accent
-        } else {
-            p.text_muted
-        };
+        let thumb_col = if st.enabled { st.accent } else { p.text_muted };
 
         // 1. Active left track segment (ends 4 px before thumb center X)
         let left_w = (thumb_x - SPLIT_GAP_HALF - track_x).max(0.0);
@@ -496,7 +494,16 @@ impl M3SliderWidget {
             for i in 0..dot_count {
                 let t = i as f32 / (dot_count - 1) as f32;
                 let dot_x = inset_start + t * inset_span;
-                stroke_line(snapshot, dot_x, tick_y_top, dot_x, tick_y_bot, 1.0, &hairline_col, None);
+                stroke_line(
+                    snapshot,
+                    dot_x,
+                    tick_y_top,
+                    dot_x,
+                    tick_y_bot,
+                    1.0,
+                    &hairline_col,
+                    None,
+                );
 
                 if (dot_x - thumb_x).abs() <= 5.0 {
                     continue;
@@ -834,14 +841,25 @@ impl SliderRowU32 {
                 let c = ctrl.clone();
                 move |raw| {
                     let formatted = c.commit_numeric(field, raw);
-                    let parsed = formatted.trim().parse::<u32>().unwrap_or(min_u).clamp(min_u, max_u);
+                    let parsed = formatted
+                        .trim()
+                        .parse::<u32>()
+                        .unwrap_or(min_u)
+                        .clamp(min_u, max_u);
                     (parsed, formatted)
                 }
             },
         )
     }
 
-    pub fn sync(&self, ctrl: &AppController, value: u32, text: &str, enabled: bool, palette: Palette) {
+    pub fn sync(
+        &self,
+        ctrl: &AppController,
+        value: u32,
+        text: &str,
+        enabled: bool,
+        palette: Palette,
+    ) {
         let clamped = value.clamp(self.min, self.max);
         self.slider.set_palette(palette, None);
         self.slider.set_enabled(enabled);
@@ -1078,7 +1096,14 @@ impl SliderRowF64 {
         &self.root
     }
 
-    pub fn sync(&self, ctrl: &AppController, value: f64, text: &str, enabled: bool, palette: Palette) {
+    pub fn sync(
+        &self,
+        ctrl: &AppController,
+        value: f64,
+        text: &str,
+        enabled: bool,
+        palette: Palette,
+    ) {
         let clamped = value.clamp(self.min, self.max);
         self.slider.set_palette(palette, None);
         self.slider.set_enabled(enabled);

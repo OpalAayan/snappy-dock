@@ -3,6 +3,8 @@ name = "snappy-settings"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Native GTK4 GPU-accelerated settings studio for Snappy Dock"
 
 [[bin]]
 name = "snappy-settings"

@@ -81,12 +81,22 @@ mod switch_imp {
             }
 
             let track_rect = graphene::Rect::new(0.0, 0.0, w, h);
-            let track_col = if st.active { p.primary } else { p.surface_highest };
+            let track_col = if st.active {
+                p.primary
+            } else {
+                p.surface_highest
+            };
             let border_col = if st.active { p.primary } else { p.outline };
             fill_rounded_rect(snapshot, &track_rect, h * 0.5, &track_col);
             stroke_rounded_rect(snapshot, &track_rect, h * 0.5, 1.25, &border_col);
 
-            let thumb_r = if st.active { 8.5 } else if st.hovered { 7.5 } else { 6.5 };
+            let thumb_r = if st.active {
+                8.5
+            } else if st.hovered {
+                7.5
+            } else {
+                6.5
+            };
             let left_cx = h * 0.5;
             let right_cx = w - h * 0.5;
             let cx = left_cx + (right_cx - left_cx) * t;
@@ -96,7 +106,11 @@ mod switch_imp {
                 let halo_col = rgba_with_alpha(if st.active { p.on_primary } else { p.text }, 0.14);
                 fill_circle(snapshot, cx, cy, thumb_r + 3.5, &halo_col);
             }
-            let thumb_col = if st.active { p.on_primary } else { p.text_secondary };
+            let thumb_col = if st.active {
+                p.on_primary
+            } else {
+                p.text_secondary
+            };
             fill_circle(snapshot, cx, cy, thumb_r, &thumb_col);
         }
     }
@@ -262,7 +276,11 @@ pub fn pref_group(title: &str, subtitle: &str, rows: &[&gtk4::Widget]) -> (gtk4:
 }
 
 /// Builds a two-column preference row with title/subtitle on the left and `trailing` on the right.
-pub fn action_row(title: &str, subtitle: &str, trailing: &impl IsA<gtk4::Widget>) -> (gtk4::Box, gtk4::Label) {
+pub fn action_row(
+    title: &str,
+    subtitle: &str,
+    trailing: &impl IsA<gtk4::Widget>,
+) -> (gtk4::Box, gtk4::Label) {
     let labels = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
     labels.set_hexpand(true);
     labels.set_valign(gtk4::Align::Center);
@@ -416,9 +434,9 @@ pub fn app_thumb_widget(
 mod clamp_imp {
     use std::cell::Cell;
 
+    use gtk4::glib;
     use gtk4::prelude::*;
     use gtk4::subclass::prelude::*;
-    use gtk4::glib;
 
     #[derive(Default)]
     pub struct ClampBox {
@@ -456,7 +474,11 @@ mod clamp_imp {
                     (min.min(max_w), nat.min(max_w), -1, -1)
                 }
                 gtk4::Orientation::Vertical => {
-                    let clamped_for = if for_size > 0 { for_size.min(max_w) } else { for_size };
+                    let clamped_for = if for_size > 0 {
+                        for_size.min(max_w)
+                    } else {
+                        for_size
+                    };
                     child.measure(orientation, clamped_for)
                 }
                 _ => (0, 0, -1, -1),

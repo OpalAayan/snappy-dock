@@ -27,11 +27,7 @@ mod fixed_icon_imp {
     impl ObjectImpl for FixedIconWidget {}
 
     impl WidgetImpl for FixedIconWidget {
-        fn measure(
-            &self,
-            _orientation: gtk4::Orientation,
-            _for_size: i32,
-        ) -> (i32, i32, i32, i32) {
+        fn measure(&self, _orientation: gtk4::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let size = self.state.borrow().0.max(1);
             (size, size, -1, -1)
         }
@@ -463,8 +459,7 @@ impl AppIconLoader {
                         Some(None) => {
                             if let Some(icon_name) = trimmed_icon {
                                 let nk = icon_name_key(&icon_name);
-                                if !self.textures.contains_key(&nk) && !self.pending.contains(&nk)
-                                {
+                                if !self.textures.contains_key(&nk) && !self.pending.contains(&nk) {
                                     self.pending.insert(nk.clone());
                                     claimed_keys.push(nk);
                                     filtered.push(IconRequest::Name(icon_name));

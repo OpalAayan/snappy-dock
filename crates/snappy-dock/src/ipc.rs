@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::{AsFd, BorrowedFd};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -53,6 +53,8 @@ impl std::error::Error for ControlBindError {
 pub struct ControlServer {
     listener: UnixListener,
     path: PathBuf,
+    dev: u64,
+    ino: u64,
 }
 
 impl ControlServer {
@@ -67,27 +69,54 @@ impl ControlServer {
             fs::create_dir_all(parent).map_err(ControlBindError::Io)?;
         }
 
-        if fs::symlink_metadata(&path).is_ok() {
-            if probe_live_instance(&path)? {
-                return Err(ControlBindError::AlreadyRunning(path));
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                if !meta.file_type().is_socket() {
+                    return Err(ControlBindError::Io(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!(
+                            "control socket path {} exists and is not a Unix socket",
+                            path.display()
+                        ),
+                    )));
+                }
+                if probe_live_instance(&path)? {
+                    return Err(ControlBindError::AlreadyRunning(path));
+                }
+                if let Err(err) = fs::remove_file(&path)
+                    && err.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(ControlBindError::Io(err));
+                }
             }
-            if let Err(err) = fs::remove_file(&path)
-                && err.kind() != io::ErrorKind::NotFound
-            {
-                return Err(ControlBindError::Io(err));
-            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(ControlBindError::Io(err)),
         }
 
-        let listener = UnixListener::bind(&path).map_err(ControlBindError::Io)?;
-        let server = Self { listener, path };
-        server
-            .listener
+        let listener = match UnixListener::bind(&path) {
+            Ok(l) => l,
+            Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
+                if probe_live_instance(&path).unwrap_or(true) {
+                    return Err(ControlBindError::AlreadyRunning(path));
+                }
+                return Err(ControlBindError::Io(err));
+            }
+            Err(err) => return Err(ControlBindError::Io(err)),
+        };
+
+        listener
             .set_nonblocking(true)
             .map_err(ControlBindError::Io)?;
-        fs::set_permissions(&server.path, fs::Permissions::from_mode(0o600))
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
             .map_err(ControlBindError::Io)?;
+        let meta = fs::symlink_metadata(&path).map_err(ControlBindError::Io)?;
 
-        Ok(server)
+        Ok(Self {
+            listener,
+            path,
+            dev: meta.dev(),
+            ino: meta.ino(),
+        })
     }
 
     /// Returns the filesystem path of the bound Unix socket.
@@ -126,7 +155,10 @@ impl AsFd for ControlServer {
 
 impl Drop for ControlServer {
     fn drop(&mut self) {
-        if let Err(err) = fs::remove_file(&self.path)
+        if let Ok(meta) = fs::symlink_metadata(&self.path)
+            && meta.dev() == self.dev
+            && meta.ino() == self.ino
+            && let Err(err) = fs::remove_file(&self.path)
             && err.kind() != io::ErrorKind::NotFound
         {
             tracing::warn!(
@@ -451,5 +483,32 @@ mod tests {
                 res.warnings
             );
         }
+    }
+
+    #[test]
+    fn bind_refuses_to_remove_non_socket_file_and_drop_checks_inode() {
+        let dir = TempDir::new("inode-guard");
+        let regular_path = dir.sock("not-a-socket");
+        fs::write(&regular_path, "keep me").expect("write regular file");
+        let err =
+            ControlServer::bind_at(regular_path.clone()).expect_err("must refuse regular file");
+        assert!(matches!(
+            err,
+            ControlBindError::Io(ref e) if e.kind() == io::ErrorKind::AlreadyExists
+        ));
+        assert_eq!(
+            fs::read_to_string(&regular_path).expect("still intact"),
+            "keep me"
+        );
+
+        let sock = dir.sock("snappy-dock.sock");
+        let server1 = ControlServer::bind_at(sock.clone()).expect("bind first");
+        fs::remove_file(&sock).expect("simulate external unlink");
+        let _server2 = ControlServer::bind_at(sock.clone()).expect("bind replacement");
+        drop(server1);
+        assert!(
+            sock.exists(),
+            "dropping old server must not unlink newer socket inode"
+        );
     }
 }

@@ -176,7 +176,10 @@ pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
     let (overrides_group, _) = pref_group(
         "Icon Overrides",
         "Map any compositor window class (including unpinned apps) to an explicit XDG icon name or path.",
-        &[add_override_row.upcast_ref(), overrides_list_box.upcast_ref()],
+        &[
+            add_override_row.upcast_ref(),
+            overrides_list_box.upcast_ref(),
+        ],
     );
 
     let root = gtk4::Box::new(gtk4::Orientation::Vertical, 20);
@@ -221,7 +224,8 @@ pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
             });
 
             if pinned.is_empty() {
-                let lbl = gtk4::Label::new(Some("Add applications below to build your pinned list."));
+                let lbl =
+                    gtk4::Label::new(Some("Add applications below to build your pinned list."));
                 lbl.set_xalign(0.0);
                 lbl.add_css_class("row-subtitle");
                 lbl.set_margin_top(4);
@@ -267,7 +271,11 @@ pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
                 let up_btn = gtk4::Button::new();
                 up_btn.set_child(Some(&UiIcon::ArrowUp.image(
                     13,
-                    if idx > 0 { pal.text_secondary } else { pal.outline },
+                    if idx > 0 {
+                        pal.text_secondary
+                    } else {
+                        pal.outline
+                    },
                 )));
                 up_btn.add_css_class("icon-action-btn");
                 up_btn.set_sensitive(idx > 0);
@@ -486,7 +494,11 @@ pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
 
                 let tex = c.with_icons(|ic| {
                     ic.cached_for_class(&class_name)
-                        .or_else(|| icon_name.as_deref().and_then(|n| ic.cached_for_icon_name(n)))
+                        .or_else(|| {
+                            icon_name
+                                .as_deref()
+                                .and_then(|n| ic.cached_for_icon_name(n))
+                        })
                         .cloned()
                 });
                 let thumb = app_thumb_widget(tex.as_ref(), &class_name, 26);

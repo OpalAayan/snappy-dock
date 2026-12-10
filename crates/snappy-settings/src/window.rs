@@ -299,11 +299,26 @@ pub fn build_and_present(app: &gtk4::Application) {
     let launcher_page = pages::launcher::build(&ctrl);
     let (pinned_page, close_pinned_drawers) = pages::pinned::build(&ctrl);
 
-    stack.add_named(&pages::wrap_page_scroll(&layout_page), Some(Page::Layout.id()));
-    stack.add_named(&pages::wrap_page_scroll(&snappy_page), Some(Page::Snappy.id()));
-    stack.add_named(&pages::wrap_page_scroll(&appearance_page), Some(Page::Appearance.id()));
-    stack.add_named(&pages::wrap_page_scroll(&launcher_page), Some(Page::Launcher.id()));
-    stack.add_named(&pages::wrap_page_scroll(&pinned_page), Some(Page::Pinned.id()));
+    stack.add_named(
+        &pages::wrap_page_scroll(&layout_page),
+        Some(Page::Layout.id()),
+    );
+    stack.add_named(
+        &pages::wrap_page_scroll(&snappy_page),
+        Some(Page::Snappy.id()),
+    );
+    stack.add_named(
+        &pages::wrap_page_scroll(&appearance_page),
+        Some(Page::Appearance.id()),
+    );
+    stack.add_named(
+        &pages::wrap_page_scroll(&launcher_page),
+        Some(Page::Launcher.id()),
+    );
+    stack.add_named(
+        &pages::wrap_page_scroll(&pinned_page),
+        Some(Page::Pinned.id()),
+    );
     stack.set_visible_child_name(Page::Layout.id());
 
     let right_pane = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -420,7 +435,10 @@ pub fn build_and_present(app: &gtk4::Application) {
                     live_switch.set_active(live_apply);
                 }
                 revert_btn.set_sensitive(differs);
-                UiIcon::Revert.apply_to(&revert_icon, if differs { pal.text } else { pal.text_muted });
+                UiIcon::Revert.apply_to(
+                    &revert_icon,
+                    if differs { pal.text } else { pal.text_muted },
+                );
 
                 apply_btn.remove_css_class("soft-disabled");
                 apply_btn.remove_css_class("toast-error");
@@ -537,6 +555,14 @@ pub fn build_and_present(app: &gtk4::Application) {
         });
     }
     window.add_controller(key_ctrl);
+
+    {
+        let c = ctrl.clone();
+        window.connect_close_request(move |_| {
+            c.shutdown();
+            glib::Propagation::Proceed
+        });
+    }
 
     window.present();
 }

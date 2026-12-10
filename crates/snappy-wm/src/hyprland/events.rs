@@ -22,7 +22,9 @@ pub fn parse_socket2_line(line: &str) -> Option<WmEvent> {
         "activewindowv2" => Some(WmEvent::ActiveWindowChanged {
             id: data.to_string(),
         }),
-        "openwindow" | "fullscreen" | "configreloaded" => Some(WmEvent::NeedsResync),
+        "openwindow" | "fullscreen" | "configreloaded" | "monitoradded" | "monitoraddedv2"
+        | "monitorremoved" | "monitorremovedv2" | "moveworkspace" | "moveworkspacev2"
+        | "minimized" | "pin" => Some(WmEvent::NeedsResync),
         "closewindow" => Some(WmEvent::WindowClosed {
             id: data.to_string(),
         }),
@@ -123,9 +125,7 @@ impl EventBuffer {
             let had_partial = !self.buf.is_empty();
             self.buf.clear();
             if bytes.len() <= MAX_EVENT_BUFFER_BYTES {
-                if had_partial
-                    && let Some(nl_idx) = bytes.iter().position(|&b| b == b'\n')
-                {
+                if had_partial && let Some(nl_idx) = bytes.iter().position(|&b| b == b'\n') {
                     // Discard the trailing fragment of the oversized line up through its newline.
                     self.buf.extend_from_slice(&bytes[nl_idx + 1..]);
                 } else {

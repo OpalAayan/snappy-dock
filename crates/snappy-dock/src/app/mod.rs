@@ -15,6 +15,7 @@ use snappy_wm::{HyprlandBackend, WmBackend, WmError};
 use snappy_dock::autohide::AutoHideController;
 use snappy_dock::layout::{DisplayItem, DockLayout, build_display_items, compute_global_dock_rect};
 use snappy_dock::menu::{ContextMenuState, MenuLayout};
+use snappy_dock::render::uses_default_launcher_dots;
 use snappy_dock::snappy::{PointerAction, SnappyAnimator};
 use snappy_dock::text::TextEngine;
 use snappy_dock::wayland::{
@@ -39,6 +40,7 @@ pub(super) struct OutputViewState {
     pub animator: SnappyAnimator,
     pub autohide: AutoHideController,
     pub hovered_index: Option<usize>,
+    pub last_pointer_pos: Option<(f64, f64)>,
     pub effective_scale: f64,
 }
 
@@ -50,6 +52,7 @@ impl OutputViewState {
             animator: SnappyAnimator::with_capacity(item_capacity.max(16)),
             autohide: AutoHideController::new(autohide_mode),
             hovered_index: None,
+            last_pointer_pos: None,
             effective_scale: 1.0,
         }
     }
@@ -74,6 +77,7 @@ pub struct DockApp {
     pub backend: HyprlandBackend,
     pub icon_cache: IconCache,
     pub(super) text_engine: Option<TextEngine>,
+    pub(super) text_engine_loading: bool,
     pub(super) active_menu: Option<(ContextMenuState, MenuLayout)>,
     pub(super) outputs: HashMap<String, OutputViewState>,
 }
@@ -97,9 +101,37 @@ impl DockApp {
             backend,
             icon_cache,
             text_engine: None,
+            text_engine_loading: false,
             active_menu: None,
             outputs: HashMap::new(),
         }
+    }
+
+    pub fn set_text_engine_loading(&mut self, loading: bool) {
+        self.text_engine_loading = loading;
+    }
+
+    pub fn install_text_engine(&mut self, engine: TextEngine) {
+        self.text_engine = Some(engine);
+        self.text_engine_loading = false;
+    }
+
+    pub(super) fn text_engine_ready(&mut self) -> bool {
+        if self.text_engine.is_none() {
+            if self.text_engine_loading {
+                return false;
+            }
+            self.text_engine = Some(TextEngine::new());
+        }
+        true
+    }
+
+    pub(super) fn needs_text_for_dock(&self) -> bool {
+        !uses_default_launcher_dots(&self.cfg.launcher_icon)
+            && self
+                .display_items
+                .iter()
+                .any(|it| matches!(it, DisplayItem::Launcher))
     }
 
     pub(super) fn find_app_for_class(&self, class_name: &str) -> Option<DockItem> {
@@ -143,13 +175,37 @@ impl DockApp {
         }
     }
 
-    pub fn toggle_all_visibility(&mut self, output_names: &[String]) -> Vec<(String, PointerAction)> {
+    pub fn toggle_all_visibility(
+        &mut self,
+        output_names: &[String],
+    ) -> Vec<(String, PointerAction)> {
+        let cfg = &self.cfg;
         let mut actions = Vec::new();
         for name in output_names {
             let configured_size = self.outputs.get(name).and_then(|o| o.configured_size);
-            let entry = self.ensure_output_state(name, configured_size);
+            let item_len = self.display_items.len();
+            let autohide_mode = cfg.autohide_mode;
+            let entry = self
+                .outputs
+                .entry(name.clone())
+                .or_insert_with(|| OutputViewState::new(item_len, autohide_mode));
+            if entry.layout.is_none() || entry.configured_size != configured_size {
+                let layout = DockLayout::compute(cfg, self.display_items.clone(), configured_size);
+                entry.animator.sync_layout(cfg, &layout);
+                entry.configured_size = configured_size;
+                entry.layout = Some(layout);
+            }
+
             let react = entry.autohide.toggle_visibility();
-            let action = PointerAction::default().merge(react);
+            let mut action = PointerAction::default().merge(react);
+            if entry.autohide.is_hiding() {
+                let leave = entry.animator.on_pointer_leave(cfg);
+                action.needs_redraw |= leave.needs_redraw;
+                if entry.hovered_index.take().is_some() {
+                    action.needs_redraw = true;
+                }
+                entry.last_pointer_pos = None;
+            }
             if action != PointerAction::default() {
                 actions.push((name.clone(), action));
             }
@@ -222,7 +278,10 @@ impl DockApp {
         let mut actions = Vec::new();
         for output_name in output_names {
             let overlapping = self.compute_output_overlap(output_name);
-            let configured_size = self.outputs.get(output_name).and_then(|o| o.configured_size);
+            let configured_size = self
+                .outputs
+                .get(output_name)
+                .and_then(|o| o.configured_size);
             self.ensure_output_state(output_name, configured_size);
             let cfg = &self.cfg;
             if let Some(entry) = self.outputs.get_mut(output_name) {
@@ -257,7 +316,10 @@ impl DockApp {
             } else {
                 false
             };
-            let configured_size = self.outputs.get(output_name).and_then(|o| o.configured_size);
+            let configured_size = self
+                .outputs
+                .get(output_name)
+                .and_then(|o| o.configured_size);
             let entry = self.ensure_output_state(output_name, configured_size);
             let mode_react = entry.autohide.set_mode(new_mode, hide_delay);
             let overlap_react = if new_mode == AutoHideMode::Dodge {
@@ -265,7 +327,9 @@ impl DockApp {
             } else {
                 Default::default()
             };
-            let mut action = PointerAction::default().merge(mode_react).merge(overlap_react);
+            let mut action = PointerAction::default()
+                .merge(mode_react)
+                .merge(overlap_react);
             if entry.autohide.target_hidden() && entry.hovered_index.take().is_some() {
                 action.needs_redraw = true;
             }
@@ -390,7 +454,14 @@ impl DockView for DockApp {
         width_px: u32,
         height_px: u32,
     ) {
-        self.render_output_surface(output_name, configured_size, scale, buf, width_px, height_px);
+        self.render_output_surface(
+            output_name,
+            configured_size,
+            scale,
+            buf,
+            width_px,
+            height_px,
+        );
     }
 
     fn on_pointer_motion(
@@ -441,7 +512,27 @@ impl DockView for DockApp {
         self.handle_output_scale_changed(output_name, scale);
     }
 
-    fn hovered_tooltip_target(&mut self, output_name: &str) -> Option<(usize, snappy_dock::wayland::PopupLaunch)> {
+    fn initial_output_scale(&self, output_name: &str) -> Option<f64> {
+        self.state
+            .monitors
+            .iter()
+            .find(|m| m.name == output_name)
+            .map(|m| m.scale)
+            .filter(|s| s.is_finite() && *s > 0.0)
+    }
+
+    fn hovered_item_index(&self, output_name: &str) -> Option<usize> {
+        self.compute_hovered_item_index(output_name)
+    }
+
+    fn needs_text_for_dock_surface(&self) -> bool {
+        self.needs_text_for_dock()
+    }
+
+    fn hovered_tooltip_target(
+        &mut self,
+        output_name: &str,
+    ) -> Option<(usize, snappy_dock::wayland::PopupLaunch)> {
         self.compute_hovered_tooltip_target(output_name)
     }
 
@@ -494,13 +585,7 @@ impl DockView for DockApp {
         self.handle_menu_left_click(x, y)
     }
 
-    fn render_menu_popup(
-        &mut self,
-        scale: f64,
-        buf: &mut [u8],
-        width_px: u32,
-        height_px: u32,
-    ) {
+    fn render_menu_popup(&mut self, scale: f64, buf: &mut [u8], width_px: u32, height_px: u32) {
         self.render_open_menu_popup(scale, buf, width_px, height_px);
     }
 }
@@ -596,7 +681,10 @@ mod tests {
         // Open a context menu on DP-1 (item index 1 = kitty).
         let center = {
             let r = app.outputs["DP-1"].layout.as_ref().expect("layout").items[1].icon_bg_rect;
-            (r.x as f64 + r.width as f64 * 0.5, r.y as f64 + r.height as f64 * 0.5)
+            (
+                r.x as f64 + r.width as f64 * 0.5,
+                r.y as f64 + r.height as f64 * 0.5,
+            )
         };
         assert!(matches!(
             app.on_pointer_right_click("DP-1", None, center.0, center.1),
@@ -630,7 +718,10 @@ mod tests {
         // Open context menu on unpinned running kitty (index 1).
         let center = {
             let r = app.outputs["DP-1"].layout.as_ref().expect("layout").items[1].icon_bg_rect;
-            (r.x as f64 + r.width as f64 * 0.5, r.y as f64 + r.height as f64 * 0.5)
+            (
+                r.x as f64 + r.width as f64 * 0.5,
+                r.y as f64 + r.height as f64 * 0.5,
+            )
         };
         assert!(matches!(
             app.on_pointer_right_click("DP-1", None, center.0, center.1),
@@ -667,7 +758,10 @@ mod tests {
 
         let center = {
             let r = app.outputs["DP-1"].layout.as_ref().expect("layout").items[1].icon_bg_rect;
-            (r.x as f64 + r.width as f64 * 0.5, r.y as f64 + r.height as f64 * 0.5)
+            (
+                r.x as f64 + r.width as f64 * 0.5,
+                r.y as f64 + r.height as f64 * 0.5,
+            )
         };
         assert!(matches!(
             app.on_pointer_right_click("DP-1", None, center.0, center.1),
@@ -730,8 +824,160 @@ mod tests {
         assert!(!app.outputs["DP-1"].autohide.target_hidden());
         assert!(!app.has_any_floating_on_active_workspaces());
         assert_eq!(
-            app.outputs["DP-1"].layout.as_ref().expect("layout").headroom,
+            app.outputs["DP-1"]
+                .layout
+                .as_ref()
+                .expect("layout")
+                .headroom,
             0
         );
+    }
+
+    #[test]
+    fn hovered_item_index_does_not_init_text_engine_and_loading_gate_defers_tooltip() {
+        let cfg = DockConfig {
+            mode: DockMode::Snappy,
+            ..DockConfig::default()
+        };
+        let (_dir, _listener, mut app) = test_app(cfg);
+        let _ = app.on_output_added("DP-1");
+
+        let center = {
+            let r = app.outputs["DP-1"].layout.as_ref().expect("layout").items[1].icon_bg_rect;
+            (
+                r.x as f64 + r.width as f64 * 0.5,
+                r.y as f64 + r.height as f64 * 0.5,
+            )
+        };
+        let _ = app.on_pointer_motion("DP-1", None, center.0, center.1);
+
+        assert_eq!(app.hovered_item_index("DP-1"), Some(1));
+        assert!(app.text_engine.is_none());
+
+        app.set_text_engine_loading(true);
+        assert!(app.hovered_tooltip_target("DP-1").is_none());
+        assert!(app.text_engine.is_none());
+
+        app.install_text_engine(TextEngine::new());
+        let target = app.hovered_tooltip_target("DP-1");
+        assert!(matches!(target, Some((1, _))));
+        assert!(app.text_engine.is_some());
+    }
+
+    #[test]
+    fn initial_output_scale_reads_valid_monitor_scale_only() {
+        let (_dir, _listener, mut app) = test_app(DockConfig::default());
+        app.state.monitors[0].scale = 1.2;
+        assert_eq!(app.initial_output_scale("DP-1"), Some(1.2));
+        assert_eq!(app.initial_output_scale("UNKNOWN"), None);
+
+        app.state.monitors[0].scale = 0.0;
+        assert_eq!(app.initial_output_scale("DP-1"), None);
+
+        app.state.monitors[0].scale = f64::NAN;
+        assert_eq!(app.initial_output_scale("DP-1"), None);
+    }
+
+    #[test]
+    fn pointer_wakes_snappy_hover_after_autohide_slide_in_becomes_interactive() {
+        let cfg = DockConfig {
+            mode: DockMode::Snappy,
+            autohide_mode: AutoHideMode::Always,
+            ..DockConfig::default()
+        };
+        let (_dir, _listener, mut app) = test_app(cfg);
+        let _ = app.on_output_added("DP-1");
+
+        // Trigger initial hide and settle fully off-edge.
+        let _ = app.on_hide_timeout("DP-1", None);
+        for _ in 0..120 {
+            if !app.step_animation("DP-1", None, 1.0 / 60.0) {
+                break;
+            }
+        }
+        assert!(app.outputs["DP-1"].autohide.is_settled_hidden());
+
+        // Pointer enters while hide_progress == 1.0 (not yet interactive).
+        let center = {
+            let r = app.outputs["DP-1"].layout.as_ref().expect("layout").items[1].icon_bg_rect;
+            (
+                r.x as f64 + r.width as f64 * 0.5,
+                r.y as f64 + r.height as f64 * 0.5,
+            )
+        };
+        let _ = app.on_pointer_motion("DP-1", None, center.0, center.1);
+        assert_eq!(app.hovered_item_index("DP-1"), None);
+
+        // Step slide-in without sending any additional pointer motion event.
+        for _ in 0..120 {
+            if !app.step_animation("DP-1", None, 1.0 / 60.0) {
+                break;
+            }
+        }
+        assert_eq!(app.hovered_item_index("DP-1"), Some(1));
+        assert!(app.outputs["DP-1"].animator.is_magnifying());
+    }
+
+    #[test]
+    fn multi_monitor_right_click_returns_unlock_actions_for_previous_output() {
+        let cfg = DockConfig {
+            mode: DockMode::Snappy,
+            autohide_mode: AutoHideMode::Always,
+            hotspot_delay: 250,
+            ..DockConfig::default()
+        };
+        let (_dir, _listener, mut app) = test_app(cfg);
+        let _ = app.on_output_added("DP-1");
+        let _ = app.on_output_added("HDMI-A-1");
+
+        let center_dp1 = {
+            let r = app.outputs["DP-1"].layout.as_ref().expect("layout").items[1].icon_bg_rect;
+            (
+                r.x as f64 + r.width as f64 * 0.5,
+                r.y as f64 + r.height as f64 * 0.5,
+            )
+        };
+        assert!(matches!(
+            app.on_pointer_right_click("DP-1", None, center_dp1.0, center_dp1.1),
+            RightClickOutcome::OpenMenu { .. }
+        ));
+        assert!(app.outputs["DP-1"].autohide.is_menu_open());
+        assert!(app.outputs["DP-1"].animator.is_frozen());
+
+        // Right-click on second output while first output has menu open.
+        let center_hdmi = {
+            let r = app.outputs["HDMI-A-1"]
+                .layout
+                .as_ref()
+                .expect("layout")
+                .items[1]
+                .icon_bg_rect;
+            (
+                r.x as f64 + r.width as f64 * 0.5,
+                r.y as f64 + r.height as f64 * 0.5,
+            )
+        };
+        let outcome = app.on_pointer_right_click("HDMI-A-1", None, center_hdmi.0, center_hdmi.1);
+        match outcome {
+            RightClickOutcome::OpenMenu { actions, .. } => {
+                let dp1 = actions.iter().find(|(o, _)| o == "DP-1");
+                assert!(
+                    dp1.is_some(),
+                    "expected unlock action for DP-1: {actions:?}"
+                );
+                assert_eq!(dp1.unwrap().1.schedule_hide_ms, Some(250));
+                let hdmi = actions.iter().find(|(o, _)| o == "HDMI-A-1");
+                assert!(
+                    hdmi.is_some(),
+                    "expected open action for HDMI-A-1: {actions:?}"
+                );
+                assert!(hdmi.unwrap().1.cancel_hide);
+                assert!(hdmi.unwrap().1.needs_redraw);
+            }
+            other => panic!("expected OpenMenu, got {other:?}"),
+        }
+        assert!(!app.outputs["DP-1"].autohide.is_menu_open());
+        assert!(!app.outputs["DP-1"].animator.is_frozen());
+        assert!(app.outputs["HDMI-A-1"].autohide.is_menu_open());
     }
 }

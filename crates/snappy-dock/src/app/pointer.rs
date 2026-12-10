@@ -1,13 +1,12 @@
 //! Pointer, surface lifecycle, animation step, and dock rendering bridge for [`DockApp`].
 
-use snappy_dock::autohide::AutoHideController;
-use snappy_dock::layout::{DisplayItem, DockLayout, HitKind};
-use snappy_dock::render::{render_dock_animated, uses_default_launcher_dots};
-use snappy_dock::snappy::PointerAction;
-use snappy_dock::text::TextEngine;
-use snappy_dock::wayland::SurfaceMetrics;
 use snappy_core::config::AutoHideMode;
 use snappy_core::wm_types::WindowAction;
+use snappy_dock::autohide::AutoHideController;
+use snappy_dock::layout::{DisplayItem, DockLayout, HitKind};
+use snappy_dock::render::render_dock_animated;
+use snappy_dock::snappy::PointerAction;
+use snappy_dock::wayland::SurfaceMetrics;
 use snappy_wm::WmBackend;
 
 use super::{DockApp, OutputViewState, leave_hide_delay_ms};
@@ -62,13 +61,30 @@ impl DockApp {
         let Some(entry) = self.outputs.get_mut(output_name) else {
             return false;
         };
+        let was_interactive = entry.autohide.allows_interaction();
+        let hide_active = entry.autohide.step(dt_secs);
+        let now_interactive = entry.autohide.allows_interaction();
+
+        let mut snappy_woke = false;
+        if !was_interactive
+            && now_interactive
+            && let Some((px, py)) = entry.last_pointer_pos
+            && let Some(ref layout) = entry.layout
+        {
+            let wake = entry.animator.on_pointer_motion(cfg, layout, px, py);
+            entry.hovered_index = entry
+                .animator
+                .hit_test(layout, px, py)
+                .map(|h| h.item_index);
+            snappy_woke = wake.needs_redraw || entry.hovered_index.is_some();
+        }
+
         let snappy_active = if let Some(ref layout) = entry.layout {
             entry.animator.step(cfg, layout, dt_secs)
         } else {
             false
         };
-        let hide_active = entry.autohide.step(dt_secs);
-        snappy_active || hide_active
+        snappy_active || hide_active || snappy_woke
     }
 
     pub(super) fn render_output_surface(
@@ -81,13 +97,9 @@ impl DockApp {
         height_px: u32,
     ) {
         self.ensure_output_state(output_name, configured_size);
-        let need_text = !uses_default_launcher_dots(&self.cfg.launcher_icon)
-            && self
-                .display_items
-                .iter()
-                .any(|it| matches!(it, DisplayItem::Launcher));
-        if need_text && self.text_engine.is_none() {
-            self.text_engine = Some(TextEngine::new());
+        let need_text = self.needs_text_for_dock();
+        if need_text {
+            let _ = self.text_engine_ready();
         }
         let Some(entry) = self.outputs.get(output_name) else {
             return;
@@ -135,6 +147,7 @@ impl DockApp {
         };
 
         let hide_react = entry.autohide.on_pointer_enter();
+        entry.last_pointer_pos = Some((x, y));
         if !entry.autohide.allows_interaction() {
             let mut action = entry.animator.on_pointer_leave(cfg).merge(hide_react);
             if entry.hovered_index.take().is_some() {
@@ -143,7 +156,10 @@ impl DockApp {
             return action;
         }
 
-        let mut action = entry.animator.on_pointer_motion(cfg, layout, x, y).merge(hide_react);
+        let mut action = entry
+            .animator
+            .on_pointer_motion(cfg, layout, x, y)
+            .merge(hide_react);
         let new_hover = entry.animator.hit_test(layout, x, y).map(|h| h.item_index);
         if new_hover != entry.hovered_index {
             entry.hovered_index = new_hover;
@@ -164,6 +180,7 @@ impl DockApp {
             return PointerAction::default();
         };
         let hide_react = entry.autohide.on_pointer_leave(hide_delay);
+        entry.last_pointer_pos = None;
         let mut action = entry.animator.on_pointer_leave(cfg).merge(hide_react);
         if entry.hovered_index.take().is_some() {
             action.needs_redraw = true;
@@ -196,12 +213,18 @@ impl DockApp {
     pub(super) fn handle_output_added(&mut self, output_name: &str) -> PointerAction {
         if self.cfg.autohide_mode == AutoHideMode::Dodge {
             let overlapping = self.compute_output_overlap(output_name);
-            let configured_size = self.outputs.get(output_name).and_then(|o| o.configured_size);
+            let configured_size = self
+                .outputs
+                .get(output_name)
+                .and_then(|o| o.configured_size);
             let entry = self.ensure_output_state(output_name, configured_size);
             let react = entry.autohide.set_overlapping(overlapping);
             return PointerAction::default().merge(react);
         }
-        let configured_size = self.outputs.get(output_name).and_then(|o| o.configured_size);
+        let configured_size = self
+            .outputs
+            .get(output_name)
+            .and_then(|o| o.configured_size);
         let entry = self.ensure_output_state(output_name, configured_size);
         let react = entry.autohide.startup_reaction();
         PointerAction::default().merge(react)

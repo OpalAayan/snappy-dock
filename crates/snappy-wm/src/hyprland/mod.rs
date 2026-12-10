@@ -278,7 +278,8 @@ mod tests {
         let xrd_s1 = xrd_hypr.join(".socket.sock");
         fs::write(&xrd_s1, b"").unwrap();
 
-        let (s1, s2) = resolve_socket_paths(Some(tmp.path().as_os_str()), Some(OsStr::new(his))).unwrap();
+        let (s1, s2) =
+            resolve_socket_paths(Some(tmp.path().as_os_str()), Some(OsStr::new(his))).unwrap();
         assert_eq!(s1, xrd_s1);
         assert_eq!(s2, xrd_hypr.join(".socket2.sock"));
 
@@ -289,11 +290,9 @@ mod tests {
         let fb_s1 = fallback_guard.path().join(".socket.sock");
         fs::write(&fb_s1, b"").unwrap();
 
-        let (s1, s2) = resolve_socket_paths(
-            Some(tmp.path().as_os_str()),
-            Some(OsStr::new(&unique_his)),
-        )
-        .unwrap();
+        let (s1, s2) =
+            resolve_socket_paths(Some(tmp.path().as_os_str()), Some(OsStr::new(&unique_his)))
+                .unwrap();
         assert_eq!(s1, fb_s1);
         assert_eq!(s2, fallback_guard.path().join(".socket2.sock"));
 
@@ -308,16 +307,19 @@ mod tests {
 
     #[test]
     fn version_parsing_and_syntax_detection() {
-        assert_eq!(parse_hyprland_version("Hyprland 0.57.2 (v0.57.2)"), Some((0, 57)));
-        assert_eq!(parse_hyprland_version("version: v0.55.0-rc1"), Some((0, 55)));
+        assert_eq!(
+            parse_hyprland_version("Hyprland 0.57.2 (v0.57.2)"),
+            Some((0, 57))
+        );
+        assert_eq!(
+            parse_hyprland_version("version: v0.55.0-rc1"),
+            Some((0, 55))
+        );
         assert_eq!(parse_hyprland_version("Tag: v1.0.0\n"), Some((1, 0)));
         assert_eq!(parse_hyprland_version("no version here v.2 v1."), None);
 
         assert_eq!(
-            detect_dispatch_syntax_from_responses(
-                "Hyprland v0.54.3",
-                Some("configProvider: lua")
-            ),
+            detect_dispatch_syntax_from_responses("Hyprland v0.54.3", Some("configProvider: lua")),
             DispatchSyntax::Legacy
         );
         assert_eq!(
@@ -339,10 +341,7 @@ mod tests {
             DispatchSyntax::Lua
         );
         assert_eq!(
-            detect_dispatch_syntax_from_responses(
-                "Hyprland v1.0.0",
-                Some("configProvider: lua")
-            ),
+            detect_dispatch_syntax_from_responses("Hyprland v1.0.0", Some("configProvider: lua")),
             DispatchSyntax::Lua
         );
     }
@@ -665,6 +664,22 @@ mod tests {
             parse_socket2_line("configreloaded>>"),
             Some(WmEvent::NeedsResync)
         );
+        for ev in [
+            "monitoradded>>DP-2",
+            "monitoraddedv2>>1,DP-2,Dell",
+            "monitorremoved>>DP-2",
+            "monitorremovedv2>>1,DP-2,Dell",
+            "moveworkspace>>2,DP-2",
+            "moveworkspacev2>>2,2,DP-2",
+            "minimized>>55a1,1",
+            "pin>>55a1,1",
+        ] {
+            assert_eq!(
+                parse_socket2_line(ev),
+                Some(WmEvent::NeedsResync),
+                "expected NeedsResync for {ev}"
+            );
+        }
         assert_eq!(parse_socket2_line("unknown>>foo"), None);
         assert_eq!(parse_socket2_line(""), None);
 
@@ -819,8 +834,14 @@ mod tests {
             .unwrap();
         {
             let cmds = recorded_cmds.lock().unwrap();
-            assert!(cmds.iter().any(|c| c == "dispatch hl.dsp.window.close({ window = \"address:0x1\" })"));
-            assert!(cmds.iter().any(|c| c == "dispatch hl.dsp.window.close({ window = \"address:0x2\" })"));
+            assert!(
+                cmds.iter()
+                    .any(|c| c == "dispatch hl.dsp.window.close({ window = \"address:0x1\" })")
+            );
+            assert!(
+                cmds.iter()
+                    .any(|c| c == "dispatch hl.dsp.window.close({ window = \"address:0x2\" })")
+            );
         }
 
         // Wait briefly for initial socket2 write + EOF

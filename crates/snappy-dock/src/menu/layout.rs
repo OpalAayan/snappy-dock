@@ -97,11 +97,7 @@ pub fn tooltip_text_for_item(item: &DisplayItem) -> String {
 
 /// Measures the logical `(width, height)` required for a tooltip displaying `text`,
 /// clamped to [`TOOLTIP_MAX_WIDTH`].
-pub fn measure_tooltip(
-    cfg: &DockConfig,
-    text: &str,
-    text_engine: &mut TextEngine,
-) -> (u32, u32) {
+pub fn measure_tooltip(cfg: &DockConfig, text: &str, text_engine: &mut TextEngine) -> (u32, u32) {
     let max_text_w = (TOOLTIP_MAX_WIDTH - TOOLTIP_PAD_X * 2).max(1) as f32;
     let ellipsized = text_engine.ellipsize_line(
         text,
@@ -148,9 +144,16 @@ pub(super) fn compute_menu_layout(
     let mut scrollbar = None;
 
     let page_bottom_y = match &menu.page {
-        MenuPage::Main => {
-            build_main_page(cfg, app, caps, pad, start_y, content_w, &mut rows, &mut separators)
-        }
+        MenuPage::Main => build_main_page(
+            cfg,
+            app,
+            caps,
+            pad,
+            start_y,
+            content_w,
+            &mut rows,
+            &mut separators,
+        ),
         MenuPage::Instance { window_id } => {
             if let Some(win) = find_instance(app, window_id) {
                 build_instance_page(
@@ -165,7 +168,16 @@ pub(super) fn compute_menu_layout(
                     &mut separators,
                 )
             } else {
-                build_main_page(cfg, app, caps, pad, start_y, content_w, &mut rows, &mut separators)
+                build_main_page(
+                    cfg,
+                    app,
+                    caps,
+                    pad,
+                    start_y,
+                    content_w,
+                    &mut rows,
+                    &mut separators,
+                )
             }
         }
         MenuPage::Workspaces { window_id } => {
@@ -511,10 +523,9 @@ fn build_workspaces_page(
 
     let ws_count = cfg.workspace_count.max(1) as usize;
     let visible_count = ws_count.min(MAX_VISIBLE_WORKSPACES);
-    let viewport_h = (visible_count as f32) * row_h
-        + (visible_count.saturating_sub(1) as f32) * spacing;
-    let content_h =
-        (ws_count as f32) * row_h + (ws_count.saturating_sub(1) as f32) * spacing;
+    let viewport_h =
+        (visible_count as f32) * row_h + (visible_count.saturating_sub(1) as f32) * spacing;
+    let content_h = (ws_count as f32) * row_h + (ws_count.saturating_sub(1) as f32) * spacing;
     let max_scroll = (content_h - viewport_h).max(0.0);
 
     if !ws_scroll_y.is_finite() {

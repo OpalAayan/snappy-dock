@@ -113,20 +113,25 @@ impl ShelfInner {
         self.slot_x_springs.clear();
         self.hover_scale_springs.clear();
         for i in 0..count {
-            self.slot_x_springs.push(CriticallyDampedSpring::from_smooth_time(
-                f64::from(rest_field_x(i)),
-                SLOT_SMOOTH_SECS,
-            ));
-            self.hover_scale_springs.push(CriticallyDampedSpring::from_smooth_time(
-                1.0,
-                HOVER_SMOOTH_SECS,
-            ));
+            self.slot_x_springs
+                .push(CriticallyDampedSpring::from_smooth_time(
+                    f64::from(rest_field_x(i)),
+                    SLOT_SMOOTH_SECS,
+                ));
+            self.hover_scale_springs
+                .push(CriticallyDampedSpring::from_smooth_time(
+                    1.0,
+                    HOVER_SMOOTH_SECS,
+                ));
         }
         self.hovered_index = self.hovered_index.filter(|&i| i < count);
         if self.hovered_index.is_none() {
             self.hovered_unpin = false;
         }
-        if self.drag.is_some_and(|d| d.from_index >= count || d.to_index >= count) {
+        if self
+            .drag
+            .is_some_and(|d| d.from_index >= count || d.to_index >= count)
+        {
             self.drag = None;
             self.tilt_damper.set_value(0.0);
         }
@@ -218,7 +223,10 @@ fn unpin_badge_center(tile_x: f32, tile_y: f32, scale: f32) -> graphene::Point {
     let half = CELL_SIZE * 0.5 * scale;
     let cx = tile_x + CELL_SIZE * 0.5;
     let cy = tile_y + CELL_SIZE * 0.5;
-    graphene::Point::new(cx + half - UNPIN_RADIUS * 0.45, cy - half + UNPIN_RADIUS * 0.45)
+    graphene::Point::new(
+        cx + half - UNPIN_RADIUS * 0.45,
+        cy - half + UNPIN_RADIUS * 0.45,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -253,7 +261,8 @@ fn hit_test_shelf(
 
     for i in 0..count {
         let tile_x = offset_x + rest_field_x(i);
-        let rect = graphene::Rect::new(tile_x - 2.0, tile_y - 4.0, CELL_SIZE + 4.0, CELL_SIZE + 8.0);
+        let rect =
+            graphene::Rect::new(tile_x - 2.0, tile_y - 4.0, CELL_SIZE + 4.0, CELL_SIZE + 8.0);
         if rect.contains_point(&graphene::Point::new(lx, ly)) {
             return (Some(i), false);
         }
@@ -378,9 +387,8 @@ impl PinnedShelfWidget {
                 let sb_hit = scrollbar_geometry(w, h, count, st.scroll_x)
                     .is_some_and(|g| g.hit_test(x as f32, y as f32, h));
                 if sb_hit {
-                    let ch = !st.scrollbar_hovered
-                        || st.hovered_index.is_some()
-                        || st.hovered_unpin;
+                    let ch =
+                        !st.scrollbar_hovered || st.hovered_index.is_some() || st.hovered_unpin;
                     st.scrollbar_hovered = true;
                     st.hovered_index = None;
                     st.hovered_unpin = false;
@@ -396,9 +404,8 @@ impl PinnedShelfWidget {
                         st.hovered_index,
                         &st.hover_scale_springs,
                     );
-                    let ch = st.scrollbar_hovered
-                        || st.hovered_index != hi
-                        || st.hovered_unpin != hu;
+                    let ch =
+                        st.scrollbar_hovered || st.hovered_index != hi || st.hovered_unpin != hu;
                     st.scrollbar_hovered = false;
                     st.hovered_index = hi;
                     st.hovered_unpin = hu;
@@ -688,13 +695,15 @@ impl PinnedShelfWidget {
                         let fac = ((EDGE_SCROLL_ZONE - lx) / EDGE_SCROLL_ZONE).clamp(0.0, 1.0);
                         -EDGE_SCROLL_MAX_SPEED * fac
                     } else if lx > w - EDGE_SCROLL_ZONE {
-                        let fac = ((lx - (w - EDGE_SCROLL_ZONE)) / EDGE_SCROLL_ZONE).clamp(0.0, 1.0);
+                        let fac =
+                            ((lx - (w - EDGE_SCROLL_ZONE)) / EDGE_SCROLL_ZONE).clamp(0.0, 1.0);
                         EDGE_SCROLL_MAX_SPEED * fac
                     } else {
                         0.0
                     };
                     if scroll_vel.abs() > 0.5 {
-                        let next_scroll = (st.scroll_x + scroll_vel * dt as f32).clamp(0.0, max_scroll);
+                        let next_scroll =
+                            (st.scroll_x + scroll_vel * dt as f32).clamp(0.0, max_scroll);
                         if (next_scroll - st.scroll_x).abs() > 0.05 {
                             st.scroll_x = next_scroll;
                             let offset_x = base_offset_x(w, count, st.scroll_x);
@@ -702,7 +711,8 @@ impl PinnedShelfWidget {
                             if let Some(ref mut d_mut) = st.drag {
                                 let max_fx = rest_field_x(count.saturating_sub(1));
                                 d_mut.last_field_x = field_x;
-                                d_mut.drag_field_x = (field_x - CELL_SIZE * 0.5).clamp(SHELF_PAD, max_fx);
+                                d_mut.drag_field_x =
+                                    (field_x - CELL_SIZE * 0.5).clamp(SHELF_PAD, max_fx);
                                 let raw_idx = (field_x - SHELF_PAD) / CELL_STEP;
                                 d_mut.to_index = (raw_idx + 0.1)
                                     .floor()
@@ -724,7 +734,11 @@ impl PinnedShelfWidget {
                 if st.slot_x_springs[i].step(target_fx, dt, 0.25, 0.25) {
                     moving = true;
                 }
-                let target_scale = if !has_drag && hovered == Some(i) { 1.08 } else { 1.0 };
+                let target_scale = if !has_drag && hovered == Some(i) {
+                    1.08
+                } else {
+                    1.0
+                };
                 if st.hover_scale_springs[i].step(target_scale, dt, 1e-3, 1e-3) {
                     moving = true;
                 }
@@ -813,7 +827,17 @@ impl PinnedShelfWidget {
                     .get(i)
                     .map(|s| s.value() as f32)
                     .unwrap_or(1.0);
-                Self::draw_regular_tile(widget, snapshot, tile_x, tile_y, scale, false, item, display_num, p);
+                Self::draw_regular_tile(
+                    widget,
+                    snapshot,
+                    tile_x,
+                    tile_y,
+                    scale,
+                    false,
+                    item,
+                    display_num,
+                    p,
+                );
             }
         }
 
@@ -834,7 +858,17 @@ impl PinnedShelfWidget {
                     .get(hi)
                     .map(|s| s.value() as f32)
                     .unwrap_or(1.08);
-                Self::draw_regular_tile(widget, snapshot, tile_x, tile_y, scale, true, item, hi + 1, p);
+                Self::draw_regular_tile(
+                    widget,
+                    snapshot,
+                    tile_x,
+                    tile_y,
+                    scale,
+                    true,
+                    item,
+                    hi + 1,
+                    p,
+                );
                 Self::draw_unpin_button(snapshot, tile_x, tile_y, scale, st.hovered_unpin, p);
             }
         }
@@ -895,7 +929,8 @@ impl PinnedShelfWidget {
         if let Some(drag) = st.drag
             && let Some(item) = st.items.get(drag.from_index)
         {
-            let proxy_cx = (offset_x + drag.drag_field_x + CELL_SIZE * 0.5).clamp(CELL_SIZE * 0.5, w - CELL_SIZE * 0.5);
+            let proxy_cx = (offset_x + drag.drag_field_x + CELL_SIZE * 0.5)
+                .clamp(CELL_SIZE * 0.5, w - CELL_SIZE * 0.5);
             let proxy_cy = h * 0.5;
             let tilt_deg = st.tilt_damper.value() as f32;
             Self::draw_floating_drag_proxy(
@@ -935,18 +970,31 @@ impl PinnedShelfWidget {
             snapshot,
             &rect,
             11.0,
-            if hovered { &p.surface_highest } else { &p.surface },
+            if hovered {
+                &p.surface_highest
+            } else {
+                &p.surface
+            },
         );
         stroke_rounded_rect(
             snapshot,
             &rect,
             11.0,
             if hovered { 1.4 } else { 1.0 },
-            if hovered { &p.primary } else { &p.outline_variant },
+            if hovered {
+                &p.primary
+            } else {
+                &p.outline_variant
+            },
         );
 
         let icon_dim = ICON_SIZE * scale;
-        let irec = graphene::Rect::new(x + (size - icon_dim) * 0.5, y + (size - icon_dim) * 0.5, icon_dim, icon_dim);
+        let irec = graphene::Rect::new(
+            x + (size - icon_dim) * 0.5,
+            y + (size - icon_dim) * 0.5,
+            icon_dim,
+            icon_dim,
+        );
         draw_icon_or_monogram(widget, snapshot, &irec, item, p, 1.0);
 
         let badge_r = 8.0;
@@ -978,8 +1026,19 @@ impl PinnedShelfWidget {
         p: Palette,
     ) {
         let rect = graphene::Rect::new(tile_x, tile_y, CELL_SIZE, CELL_SIZE);
-        fill_rounded_rect(snapshot, &rect, 11.0, &rgba_with_alpha(p.primary_container, 0.25));
-        stroke_rounded_rect(snapshot, &rect, 11.0, 1.5, &rgba_with_alpha(p.primary, 0.65));
+        fill_rounded_rect(
+            snapshot,
+            &rect,
+            11.0,
+            &rgba_with_alpha(p.primary_container, 0.25),
+        );
+        stroke_rounded_rect(
+            snapshot,
+            &rect,
+            11.0,
+            1.5,
+            &rgba_with_alpha(p.primary, 0.65),
+        );
 
         let irec = graphene::Rect::new(
             tile_x + (CELL_SIZE - ICON_SIZE) * 0.5,
@@ -1020,12 +1079,34 @@ impl PinnedShelfWidget {
             c.x(),
             c.y(),
             UNPIN_RADIUS,
-            if hovered_unpin { &p.danger } else { &p.surface_highest },
+            if hovered_unpin {
+                &p.danger
+            } else {
+                &p.surface_highest
+            },
         );
         let stroke_col = if hovered_unpin { p.on_primary } else { p.text };
         let arm = 3.2;
-        stroke_line(snapshot, c.x() - arm, c.y() - arm, c.x() + arm, c.y() + arm, 1.6, &stroke_col, None);
-        stroke_line(snapshot, c.x() + arm, c.y() - arm, c.x() - arm, c.y() + arm, 1.6, &stroke_col, None);
+        stroke_line(
+            snapshot,
+            c.x() - arm,
+            c.y() - arm,
+            c.x() + arm,
+            c.y() + arm,
+            1.6,
+            &stroke_col,
+            None,
+        );
+        stroke_line(
+            snapshot,
+            c.x() + arm,
+            c.y() - arm,
+            c.x() - arm,
+            c.y() + arm,
+            1.6,
+            &stroke_col,
+            None,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1047,7 +1128,8 @@ impl PinnedShelfWidget {
         snapshot.translate(&graphene::Point::new(cx, cy));
         snapshot.rotate(tilt_deg);
 
-        let glow = graphene::Rect::new(-half - 3.0, -half - 2.0, proxy_size + 6.0, proxy_size + 6.0);
+        let glow =
+            graphene::Rect::new(-half - 3.0, -half - 2.0, proxy_size + 6.0, proxy_size + 6.0);
         fill_rounded_rect(snapshot, &glow, 15.0, &rgba_with_alpha(p.primary, 0.20));
 
         let card = graphene::Rect::new(-half, -half, proxy_size, proxy_size);
@@ -1127,7 +1209,8 @@ mod tests {
         assert!((g0.thumb_x - g0.track_x).abs() < 1e-4);
         assert!((g0.scroll_x_for_thumb_left(g0.track_x) - 0.0).abs() < 1e-4);
         assert!(
-            (g0.scroll_x_for_thumb_left(g0.track_x + g0.track_w - g0.thumb_w) - g0.max_scroll).abs()
+            (g0.scroll_x_for_thumb_left(g0.track_x + g0.track_w - g0.thumb_w) - g0.max_scroll)
+                .abs()
                 < 1e-3
         );
         assert!(g0.hit_test(100.0, 106.0, 112.0));

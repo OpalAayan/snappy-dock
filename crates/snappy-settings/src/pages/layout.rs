@@ -330,7 +330,13 @@ pub fn build(ctrl: &AppController) -> gtk4::Box {
         };
         ez_row.set_selected(c, ez_k);
         ez_px_revealer.set_reveal_child(ez_k == ExclusiveZoneKind::Fixed);
-        ez_px_row.sync(c, ez_p, &NumericField::ExclusiveZonePx.format_input(&cfg), true, pal);
+        ez_px_row.sync(
+            c,
+            ez_p,
+            &NumericField::ExclusiveZonePx.format_input(&cfg),
+            true,
+            pal,
+        );
 
         let auto_warn = cfg.autohide_mode.is_enabled() && cfg.exclusive_zone != ExclusiveZone::Off;
         warn_autohide_rev.set_reveal_child(auto_warn);
@@ -340,10 +346,34 @@ pub fn build(ctrl: &AppController) -> gtk4::Box {
         crate::icons::UiIcon::Warning.apply_to(&warn_autohide_icon, pal.warning);
         crate::icons::UiIcon::Warning.apply_to(&warn_snappy_icon, pal.warning);
 
-        margin_bottom_row.sync(c, cfg.margins.bottom.min(100), &NumericField::MarginBottom.format_input(&cfg), true, pal);
-        margin_top_row.sync(c, cfg.margins.top.min(100), &NumericField::MarginTop.format_input(&cfg), true, pal);
-        margin_left_row.sync(c, cfg.margins.left.min(100), &NumericField::MarginLeft.format_input(&cfg), true, pal);
-        margin_right_row.sync(c, cfg.margins.right.min(100), &NumericField::MarginRight.format_input(&cfg), true, pal);
+        margin_bottom_row.sync(
+            c,
+            cfg.margins.bottom.min(100),
+            &NumericField::MarginBottom.format_input(&cfg),
+            true,
+            pal,
+        );
+        margin_top_row.sync(
+            c,
+            cfg.margins.top.min(100),
+            &NumericField::MarginTop.format_input(&cfg),
+            true,
+            pal,
+        );
+        margin_left_row.sync(
+            c,
+            cfg.margins.left.min(100),
+            &NumericField::MarginLeft.format_input(&cfg),
+            true,
+            pal,
+        );
+        margin_right_row.sync(
+            c,
+            cfg.margins.right.min(100),
+            &NumericField::MarginRight.format_input(&cfg),
+            true,
+            pal,
+        );
     });
 
     root

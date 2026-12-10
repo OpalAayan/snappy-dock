@@ -388,7 +388,8 @@ impl SnappyLabWidget {
             st.last_frame_us = Some(now_us);
 
             let pointer_axis = st.pointer_x.map(|cx| metrics.canvas_x_to_axis(cx));
-            let mut layout = std::mem::replace(&mut st.layout, MagnificationLayout::with_capacity(0));
+            let mut layout =
+                std::mem::replace(&mut st.layout, MagnificationLayout::with_capacity(0));
             layout.compute(item_count, pointer_axis, &params, Alignment::Center, false);
 
             let mut moving = false;
@@ -454,14 +455,23 @@ impl SnappyLabWidget {
         snapshot.append_color(&graph_bg, &graph_rect);
         draw_dot_grid(
             snapshot,
-            &graphene::Rect::new(metrics.plot_left, metrics.plot_top, metrics.plot_right - metrics.plot_left, metrics.plot_bottom - metrics.plot_top),
+            &graphene::Rect::new(
+                metrics.plot_left,
+                metrics.plot_top,
+                metrics.plot_right - metrics.plot_left,
+                metrics.plot_bottom - metrics.plot_top,
+            ),
             16.0,
             0.75,
             &rgba_with_alpha(graph_grid, 0.36),
         );
 
         // Formula & Telemetry HUD
-        let formula_col = if snappy_active { p.primary } else { p.text_muted };
+        let formula_col = if snappy_active {
+            p.primary
+        } else {
+            p.text_muted
+        };
         draw_pango_text(
             widget,
             snapshot,
@@ -507,7 +517,16 @@ impl SnappyLabWidget {
         let grid_col = rgba_with_alpha(graph_grid, 0.45);
         for &scale in &[1.0_f64, 1.5, 2.0, 2.5, 3.0] {
             let y = metrics.scale_to_y(scale);
-            stroke_line(snapshot, metrics.plot_left, y, metrics.plot_right, y, 1.0, &grid_col, None);
+            stroke_line(
+                snapshot,
+                metrics.plot_left,
+                y,
+                metrics.plot_right,
+                y,
+                1.0,
+                &grid_col,
+                None,
+            );
             draw_pango_text(
                 widget,
                 snapshot,
@@ -544,8 +563,21 @@ impl SnappyLabWidget {
                 } else {
                     rgba_with_alpha(p.outline, guide_alpha)
                 };
-                let dash = if is_center { None } else { Some(&[3.0_f32, 4.0][..]) };
-                stroke_line(snapshot, cx, metrics.plot_top, cx, metrics.plot_bottom, if is_center { 1.25 } else { 1.0 }, &line_col, dash);
+                let dash = if is_center {
+                    None
+                } else {
+                    Some(&[3.0_f32, 4.0][..])
+                };
+                stroke_line(
+                    snapshot,
+                    cx,
+                    metrics.plot_top,
+                    cx,
+                    metrics.plot_bottom,
+                    if is_center { 1.25 } else { 1.0 },
+                    &line_col,
+                    dash,
+                );
                 draw_pango_text(
                     widget,
                     snapshot,
@@ -557,7 +589,10 @@ impl SnappyLabWidget {
                     true,
                     TextAlign::Center,
                     TextAlign::Start,
-                    &rgba_with_alpha(p.text_muted, if st.pointer_x.is_some() { 0.9 } else { 0.55 }),
+                    &rgba_with_alpha(
+                        p.text_muted,
+                        if st.pointer_x.is_some() { 0.9 } else { 0.55 },
+                    ),
                 );
             }
         }
@@ -575,7 +610,11 @@ impl SnappyLabWidget {
                 1.0
             } else {
                 let d = (axis_x - active_axis).abs();
-                let w_val = if d >= radius { 0.0 } else { curve_weight(st.cfg.curve, d / radius) };
+                let w_val = if d >= radius {
+                    0.0
+                } else {
+                    curve_weight(st.cfg.curve, d / radius)
+                };
                 1.0 + params.magnification * w_val
             };
             let cy = metrics.scale_to_y(scale);
@@ -614,7 +653,11 @@ impl SnappyLabWidget {
         let wave_stroke = gsk::Stroke::new(2.2);
         wave_stroke.set_line_cap(gsk::LineCap::Round);
         wave_stroke.set_line_join(gsk::LineJoin::Round);
-        let wave_col = if snappy_active { p.primary } else { rgba_with_alpha(p.text_muted, 0.5) };
+        let wave_col = if snappy_active {
+            p.primary
+        } else {
+            rgba_with_alpha(p.text_muted, 0.5)
+        };
         snapshot.append_stroke(&stroke_builder.to_path(), &wave_stroke, &wave_col);
 
         // Live per-icon lollipop stems + find closest icon
@@ -622,7 +665,11 @@ impl SnappyLabWidget {
         let mut closest_dist = f64::INFINITY;
         for i in 0..item_count {
             let orig_center = i as f32 * (metrics.cell + metrics.spacing) + metrics.cell * 0.5;
-            let disp = st.disp_springs.get(i).map(|s| s.value() as f32).unwrap_or(0.0);
+            let disp = st
+                .disp_springs
+                .get(i)
+                .map(|s| s.value() as f32)
+                .unwrap_or(0.0);
             let live_scale = st.scale_springs.get(i).map(|s| s.value()).unwrap_or(1.0);
             let cx = metrics.axis_to_canvas_x(orig_center + disp);
             let node_y = metrics.scale_to_y(live_scale);
@@ -694,7 +741,12 @@ impl SnappyLabWidget {
         let pill_radius = (st.cfg.theme.radius as f32 * metrics.px_scale).min(pill_h * 0.5);
         let pill_rect = graphene::Rect::new(pill_x, pill_y, pill_w, pill_h);
 
-        fill_rounded_rect(snapshot, &pill_rect, pill_radius, &to_gdk_rgba(st.cfg.theme.bg));
+        fill_rounded_rect(
+            snapshot,
+            &pill_rect,
+            pill_radius,
+            &to_gdk_rgba(st.cfg.theme.bg),
+        );
         let border_w = (st.cfg.theme.border_width as f32).min(4.0);
         if border_w > 0.0 {
             stroke_rounded_rect(
@@ -714,8 +766,16 @@ impl SnappyLabWidget {
 
         for (i, item) in items.iter().enumerate() {
             let orig_center = i as f32 * (metrics.cell + metrics.spacing) + metrics.cell * 0.5;
-            let disp = st.disp_springs.get(i).map(|s| s.value() as f32).unwrap_or(0.0);
-            let live_scale = st.scale_springs.get(i).map(|s| s.value() as f32).unwrap_or(1.0);
+            let disp = st
+                .disp_springs
+                .get(i)
+                .map(|s| s.value() as f32)
+                .unwrap_or(0.0);
+            let live_scale = st
+                .scale_springs
+                .get(i)
+                .map(|s| s.value() as f32)
+                .unwrap_or(1.0);
 
             let cx = metrics.axis_to_canvas_x(orig_center + disp);
             let scaled_icon = icon_base * live_scale;

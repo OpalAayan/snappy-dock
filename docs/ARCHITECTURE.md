@@ -45,12 +45,14 @@ flowchart LR
    - Each monitor gets its own `LayerSurface` wrapped in a `smithay-client-toolkit` `SlotPool` for double-buffered `wl_shm` (`Format::Argb8888`) sharing.
    - Compositor buffer locks are respected (`wl_buffer.release` / SCTK slot reuse) and explicit `wl_surface.damage_buffer` regions are submitted before commit.
    - Fractional HiDPI uses `wp_fractional_scale_v1` + `wp_viewporter`: physical buffer dimensions scale from compositor fractional scale (`1.2×`, `1.5×`, etc.), while `wp_viewport.set_destination` maps back to exact logical surface dimensions.
-2. **Pre-Rasterized Icon Caching (`snappy-icons/src/cache.rs`):**
+2. **Pre-Rasterized Icon Caching (`snappy-icons/src/cache.rs`, `theme.rs`):**
    - Icons are resolved across 5 fallback strategies (`[IconOverrides]`, exact desktop ID, lowercase stem, `StartupWMClass`, and substring/keyword match) plus XDG icon-theme inheritance (`hicolor` and user theme).
+   - `IconThemeResolver` parses `index.theme` inheritance chains once per config load, prunes missing subdirectories upfront to avoid repeated `stat()` syscalls, and resets cleanly on theme reload.
    - SVGs (`resvg`) and PNGs (`image` with only PNG enabled) are rasterized **once** at the worst-case magnified physical pixel size (`icon_size * (1 + magnification) * scale`) and stored in bounded LRU caches (`MAX_PATH_CACHE = 256`, `MAX_CLASS_CACHE = 512`, `MAX_NAME_CACHE = 512`).
    - During hover sweeps, no SVG parsing or PNG decoding occurs; `tiny-skia` downscales/draws directly from cached `Pixmap`s with bilinear filtering.
 3. **Typography (`text.rs`):**
    - Tooltips, 3-page context menu labels, and custom glyph `LauncherIcon`s are shaped in pure Rust via `cosmic-text` (`FontSystem` + `SwashCache`).
+   - `TextEngine` is warmed up asynchronously on a background `snappy-font-init` thread at startup (delivered over a `calloop` channel) so initial Wayland surface mapping and first-hover animations are never stalled by system font enumeration.
    - `SwashCache` resets automatically every `4096` operations (`SWASH_CACHE_RESET_INTERVAL`) so long-running daemon RSS remains bounded.
 4. **Premultiplied BGRA Swizzle (`render/dock.rs`, `render/primitives.rs`):**
    - `tiny-skia` renders into premultiplied RGBA buffers; right before committing to `wl_shm`, `swizzle_rgba_to_bgra` swaps R and B channels in-place across the surface buffer so compositors reading little-endian `ARGB8888` receive true premultiplied BGRA.
@@ -123,7 +125,7 @@ Both tooltips and context menus attach via `zwlr_layer_surface_v1.get_popup` wit
 - **`WaylandSource`:** Compositor events, output hotplug/unplug, seat pointer/keyboard, surface/popup configure, and `wl_surface.frame`.
 - **Hyprland `Socket2` (`snappy-wm/src/hyprland/`):** Non-blocking event stream tracking window open/close/move/focus/fullscreen and workspace/monitor transitions, paired with `Socket1` queries and async-signal-safe `fork()` + `setsid()` + `exec` detached process spawning (`snappy-wm/src/launcher.rs`).
 - **`ConfigWatcher` (`watcher.rs`):** `inotify` watching the `~/.config/snappy-dock/` parent directory (`IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE`), debouncing atomic editor saves (`config.ini` vs `pinned`) cleanly.
-- **`ControlServer` (`ipc.rs`):** Non-blocking Unix domain socket (`$XDG_RUNTIME_DIR/snappy-dock.sock`, `0o600` permissions) handling `status`, `reload`, `toggle`, and `kill`, plus live-instance probe before overwriting stale socket files and unconditional cleanup on exit.
+- **`ControlServer` (`ipc.rs`):** Non-blocking Unix domain socket (`$XDG_RUNTIME_DIR/snappy-dock.sock`, `0o600` permissions) handling `status`, `reload`, `toggle`, and `kill`, probing for live instances, refusing to overwrite non-socket paths, and verifying `(dev, ino)` before unlinking on exit.
 - **Signals & Readiness (`main.rs`, `systemd.rs`):**
   - `SIGPIPE` set to `SIG_IGN` so broken IPC clients never crash the daemon.
   - `SIGINT`, `SIGTERM`, and `SIGHUP` handled via an async-signal-safe self-pipe (`O_NONBLOCK` / `FD_CLOEXEC`) registered in `calloop` (`SIGHUP` triggers live reload; `SIGINT`/`SIGTERM` trigger clean teardown).

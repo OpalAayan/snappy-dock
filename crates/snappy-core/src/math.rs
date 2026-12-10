@@ -72,11 +72,7 @@ impl CurveParams {
         let spread = self.spread.max(1) as f64;
         let cell = finite_non_neg(self.cell_extent);
         let raw = cell * spread * 0.42;
-        if raw.is_finite() {
-            raw.max(40.0)
-        } else {
-            40.0
-        }
+        if raw.is_finite() { raw.max(40.0) } else { 40.0 }
     }
 
     /// Cutoff radius in logical pixels beyond which magnification weight is `0.0`.
@@ -153,7 +149,8 @@ impl MagnificationLayout {
                 let center = i as f64 * (cell + sp) + cell * 0.5;
                 self.scales.push(1.0);
                 self.displacements.push(0.0);
-                self.centers.push(if center.is_finite() { center } else { 0.0 });
+                self.centers
+                    .push(if center.is_finite() { center } else { 0.0 });
             }
             return;
         };
@@ -172,8 +169,11 @@ impl MagnificationLayout {
             for i in 0..item_count {
                 let orig_center = i as f64 * (cell + sp) + cell * 0.5;
                 self.displacements.push(0.0);
-                self.centers
-                    .push(if orig_center.is_finite() { orig_center } else { 0.0 });
+                self.centers.push(if orig_center.is_finite() {
+                    orig_center
+                } else {
+                    0.0
+                });
             }
             return;
         }
@@ -193,8 +193,11 @@ impl MagnificationLayout {
             for i in 0..item_count {
                 let orig_center = i as f64 * (cell + sp) + cell * 0.5;
                 self.displacements.push(0.0);
-                self.centers
-                    .push(if orig_center.is_finite() { orig_center } else { 0.0 });
+                self.centers.push(if orig_center.is_finite() {
+                    orig_center
+                } else {
+                    0.0
+                });
             }
             return;
         }
@@ -615,7 +618,16 @@ mod tests {
         let overflow = snappy_main_overflow(8, &params);
         assert!(overflow > 0.0);
         assert_eq!(snappy_headroom(48.0, 5.0, 0.0), 0.0);
-        assert_eq!(snappy_main_overflow(8, &CurveParams { magnification: 0.0, ..params }), 0.0);
+        assert_eq!(
+            snappy_main_overflow(
+                8,
+                &CurveParams {
+                    magnification: 0.0,
+                    ..params
+                }
+            ),
+            0.0
+        );
     }
 
     #[test]
@@ -700,8 +712,14 @@ mod tests {
         assert_eq!(bad_params.weight_at_distance(f64::NAN), 0.0);
         assert_eq!(bad_params.scale_at_distance(f64::INFINITY), 1.0);
         assert_eq!(snappy_headroom(f64::NAN, f64::INFINITY, f64::NAN), 0.0);
-        assert_eq!(snappy_headroom(256.0, 12.0, 2.0), snappy_headroom(256.0, 12.0, 9.0));
-        assert_eq!(snappy_main_overflow(0, &default_params(MagnificationCurve::Linear)), 0.0);
+        assert_eq!(
+            snappy_headroom(256.0, 12.0, 2.0),
+            snappy_headroom(256.0, 12.0, 9.0)
+        );
+        assert_eq!(
+            snappy_main_overflow(0, &default_params(MagnificationCurve::Linear)),
+            0.0
+        );
         assert_eq!(snappy_main_overflow(4, &bad_params), 0.0);
 
         // Single-item layout across all alignments and full_width combinations + extreme params.

@@ -1,7 +1,6 @@
 <div align="center">
 
-<!-- PLACEHOLDER: Drop your Snappy Dock logo image at assets/logo.png -->
-<img src="assets/logo.svg" alt="Snappy Dock Logo (add assets/logo.svg)" width="120" />
+<img src="assets/logo.svg" alt="Snappy Dock Logo" width="120" />
 
 # Snappy Dock
 
@@ -23,36 +22,28 @@
 
 <div align="center">
 
-<!-- PLACEHOLDER: Drop your live dock recording or screenshot at assets/dock-demo.gif -->
-
-<img src="assets/live.png" alt="Snappy Dock Running in Snappy Mode (add assets/dock-demo.gif)" width="820" />
-
-
+<img src="assets/live.png" alt="Snappy Dock running in Snappy mode" width="820" />
 
 <sub><i>VSync critically-damped spring magnification, neighbor push, running/active dot indicators, and native Wayland context menus.</i></sub>
 
-> will add gif later *yawns*
 </div>
 
 ### Settings Studio (`snappy-settings` / `snappy-dock --config-gui`)
 
 <div align="center">
 
-<!-- PLACEHOLDER: Drop your Motion Lab screenshot at assets/settings-motion-lab.png -->
-Motion Lab
-<img src="assets/MotionLab.png" alt="Snappy Settings: Motion Lab Oscilloscope & Live Dock Strip (add assets/settings-motion-lab.png)" width="820" />
+<img src="assets/MotionLab.png" alt="Snappy Settings Motion Lab oscilloscope and live dock strip" width="820" />
 
 <br />
 
-<!-- PLACEHOLDER: Drop your Appearance & Pinned Apps screenshots at assets/settings-appearance.png and assets/settings-pinned.png -->
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/theme.png" alt="Appearance & Theme Presets (add assets/theme.png)" width="400" /><br />
+      <img src="assets/theme.png" alt="Appearance and theme presets" width="400" /><br />
       <sub><b>10 Built-in Theme Presets & Live Dock/Menu Preview</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/cardpreview.png" alt="Drag-and-Drop Card Shuffle (add assets/settings-pinned.png)" width="400" /><br />
+      <img src="assets/cardpreview.png" alt="Drag-and-drop card shuffle and pinned app overrides" width="400" /><br />
       <sub><b>Visual Dock Order Preview Card Shuffle & Overrides</b></sub>
     </td>
   </tr>
@@ -201,7 +192,7 @@ snappy-dock --help           # Print usage summary (-h)
 | **Left-click** launcher button | Launch `LauncherCmd` detached (defaults to `fuzzel`) |
 | **Left-click** pinned app (not running) | Launch application from `.desktop` entry |
 | **Left-click** running app (1 window) | Focus / raise its window (or cycle if unfocused) |
-| **Left-click** running app (multiple windows) | Focus active/next window or open menu depending on window state |
+| **Left-click** running app (multiple windows) | Cycle focus across the app's running windows |
 | **Right-click** app icon | Open 3-page context menu (instances, Focus/Float/Fullscreen/Pin/Close, Move to workspace) |
 | **Hover** edge (Auto-Hide enabled) | Reveal dock from 4 px edge hotspot strip |
 

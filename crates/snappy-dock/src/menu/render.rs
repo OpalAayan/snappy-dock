@@ -4,9 +4,7 @@ use snappy_core::color::Color;
 use snappy_core::config::{DockConfig, FontWeight};
 use snappy_core::state::DockItem;
 use snappy_icons::cache::IconCache;
-use tiny_skia::{
-    FillRule, FilterQuality, Pixmap, PixmapMut, PixmapPaint, Transform,
-};
+use tiny_skia::{FillRule, FilterQuality, Pixmap, PixmapMut, PixmapPaint, Transform};
 
 use super::layout::{
     MENU_RADIUS, MenuLayout, MenuRowLayout, TOOLTIP_FONT_SIZE, TOOLTIP_PAD_X, TOOLTIP_RADIUS,
@@ -59,7 +57,13 @@ pub fn render_tooltip(
 
         if let Some(bg_path) = rounded_rect_path(0.0, 0.0, w_px, h_px, radius_px) {
             let paint = solid_paint(cfg.theme.menu_bg);
-            pixmap.fill_path(&bg_path, &paint, FillRule::Winding, Transform::identity(), None);
+            pixmap.fill_path(
+                &bg_path,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
         }
 
         draw_inset_border(
@@ -135,7 +139,13 @@ pub fn render_context_menu(
 
         if let Some(bg_path) = rounded_rect_path(0.0, 0.0, w_px, h_px, radius_px) {
             let paint = solid_paint(cfg.theme.menu_bg);
-            pixmap.fill_path(&bg_path, &paint, FillRule::Winding, Transform::identity(), None);
+            pixmap.fill_path(
+                &bg_path,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
         }
         draw_inset_border(
             &mut pixmap,
@@ -190,7 +200,13 @@ pub fn render_context_menu(
         let has_app_icon = !app.icon.is_empty() || !menu.app_icon.is_empty();
         let row_icon_px = (16.0 * scale_f).round().max(1.0) as u32;
         let cached_row_icon = if has_app_icon {
-            resolve_menu_icon(icon_cache, &app.class_name, &app.icon, &menu.app_icon, row_icon_px)
+            resolve_menu_icon(
+                icon_cache,
+                &app.class_name,
+                &app.icon,
+                &menu.app_icon,
+                row_icon_px,
+            )
         } else {
             None
         };
@@ -225,12 +241,8 @@ pub fn render_context_menu(
                     if !row.in_scroll_viewport {
                         continue;
                     }
-                    let local_rect = FRect::new(
-                        row.rect.x - vp.x,
-                        row.rect.y - vp.y,
-                        row.rect.w,
-                        row.rect.h,
-                    );
+                    let local_rect =
+                        FRect::new(row.rect.x - vp.x, row.rect.y - vp.y, row.rect.w, row.rect.h);
                     if local_rect.y + local_rect.h <= 0.0 || local_rect.y >= vp.h {
                         continue;
                     }
@@ -268,7 +280,13 @@ pub fn render_context_menu(
                     track_r,
                 ) {
                     let paint = solid_paint(SCROLLBAR_TRACK_COLOR);
-                    pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+                    pixmap.fill_path(
+                        &path,
+                        &paint,
+                        FillRule::Winding,
+                        Transform::identity(),
+                        None,
+                    );
                 }
 
                 if let Some(path) = rounded_rect_path(
@@ -279,7 +297,13 @@ pub fn render_context_menu(
                     track_r,
                 ) {
                     let paint = solid_paint(SCROLLBAR_THUMB_COLOR);
-                    pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+                    pixmap.fill_path(
+                        &path,
+                        &paint,
+                        FillRule::Winding,
+                        Transform::identity(),
+                        None,
+                    );
                 }
             }
         }
@@ -305,9 +329,13 @@ fn draw_menu_header(
 
     if has_icon {
         let icon_px = (22.0 * scale).round().max(1.0) as u32;
-        if let Some(src) =
-            resolve_menu_icon(icon_cache, &app.class_name, &app.icon, &menu.app_icon, icon_px)
-        {
+        if let Some(src) = resolve_menu_icon(
+            icon_cache,
+            &app.class_name,
+            &app.icon,
+            &menu.app_icon,
+            icon_px,
+        ) {
             draw_scaled_icon(
                 pixmap,
                 src.as_ref(),
@@ -387,7 +415,13 @@ fn draw_menu_row(
             MENU_ITEM_RADIUS * scale,
         ) {
             let paint = solid_paint(hover_bg);
-            pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            pixmap.fill_path(
+                &path,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
         }
     }
 
@@ -402,7 +436,13 @@ fn draw_menu_row(
             1.5 * scale,
         ) {
             let paint = solid_paint(cfg.theme.menu_accent);
-            pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            pixmap.fill_path(
+                &path,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
         }
     }
 
@@ -471,15 +511,7 @@ fn draw_menu_row(
             color: rt_color,
         };
         text_engine.draw_text(
-            pixmap,
-            display_rt,
-            rt_style,
-            rt_x,
-            rect.y,
-            None,
-            false,
-            rect.h,
-            scale,
+            pixmap, display_rt, rt_style, rt_x, rect.y, None, false, rect.h, scale,
         );
         right_reserved = 10.0 + rt_w + 4.0;
     }
@@ -568,7 +600,7 @@ fn resolve_menu_icon(
 
 fn sanitize_scale(scale: f64) -> f32 {
     if scale.is_finite() {
-        (scale as f32).max(1.0)
+        (scale as f32).max(0.5)
     } else {
         1.0
     }
@@ -669,9 +701,18 @@ mod tests {
         let cfg = DockConfig::default();
         let mut engine = TextEngine::new();
 
-        assert_eq!(tooltip_text_for_item(&DisplayItem::Launcher), "Applications");
-        let app = make_app(true, vec![make_window("0x1", "Terminal — zsh", true, false, false)]);
-        assert_eq!(tooltip_text_for_item(&DisplayItem::App(app.clone())), "Terminal — zsh");
+        assert_eq!(
+            tooltip_text_for_item(&DisplayItem::Launcher),
+            "Applications"
+        );
+        let app = make_app(
+            true,
+            vec![make_window("0x1", "Terminal — zsh", true, false, false)],
+        );
+        assert_eq!(
+            tooltip_text_for_item(&DisplayItem::App(app.clone())),
+            "Terminal — zsh"
+        );
 
         let mut no_title = make_app(true, Vec::new());
         no_title.title.clear();
@@ -680,7 +721,10 @@ mod tests {
         let long_title = "A".repeat(200);
         let (w, h) = measure_tooltip(&cfg, &long_title, &mut engine);
         assert!(w <= TOOLTIP_MAX_WIDTH as u32);
-        assert!(w >= 280, "expected ellipsized tooltip width near max, got {w}");
+        assert!(
+            w >= 280,
+            "expected ellipsized tooltip width near max, got {w}"
+        );
         assert!(h >= 20);
 
         for scale in [1.0_f64, 1.2_f64] {
@@ -688,7 +732,15 @@ mod tests {
             let w_px = (lw as f64 * scale).round() as u32;
             let h_px = (lh as f64 * scale).round() as u32;
             let mut buf = vec![0u8; (w_px * h_px * 4) as usize];
-            render_tooltip(&cfg, "Applications", &mut engine, scale, &mut buf, w_px, h_px);
+            render_tooltip(
+                &cfg,
+                "Applications",
+                &mut engine,
+                scale,
+                &mut buf,
+                w_px,
+                h_px,
+            );
 
             let expected_bg = cfg.theme.menu_bg.to_premultiplied_bgra();
             let center_idx = (((h_px / 2) * w_px + (w_px / 2)) * 4) as usize;
@@ -757,7 +809,10 @@ mod tests {
                 );
 
                 let non_zero = buf.as_chunks::<4>().0.iter().filter(|px| px[3] > 0).count();
-                assert!(non_zero > 500, "expected rendered menu pixels for {page:?} at {scale}");
+                assert!(
+                    non_zero > 500,
+                    "expected rendered menu pixels for {page:?} at {scale}"
+                );
 
                 let hx = (25.0 * scale).round() as u32;
                 let hy = (25.0 * scale).round() as u32;

@@ -184,10 +184,7 @@ impl TextEngine {
         let font_size_logical = sanitize_font_size(style.font_size);
         let line_h_logical = (font_size_logical * LINE_HEIGHT_FACTOR).max(1.0);
 
-        if text.is_empty()
-            || !x_logical.is_finite()
-            || !y_logical.is_finite()
-            || style.color.a == 0
+        if text.is_empty() || !x_logical.is_finite() || !y_logical.is_finite() || style.color.a == 0
         {
             return (0.0, line_h_logical);
         }
@@ -465,6 +462,12 @@ mod tests {
     use tiny_skia::Pixmap;
 
     #[test]
+    fn text_engine_is_send_for_background_warmup() {
+        fn assert_send<T: Send>() {}
+        assert_send::<TextEngine>();
+    }
+
+    #[test]
     fn family_and_weight_mapping() {
         assert_eq!(map_font_weight(FontWeight::Light), Weight(300));
         assert_eq!(map_font_weight(FontWeight::Normal), Weight(400));
@@ -510,7 +513,8 @@ mod tests {
         let text = "日本語のタイトル — Snappy Dock 🚀";
         let (full_w, _) = engine.measure_line(text, "Sans", FontWeight::Normal, 13.0);
 
-        let unchanged = engine.ellipsize_line(text, "Sans", FontWeight::Normal, 13.0, full_w + 10.0);
+        let unchanged =
+            engine.ellipsize_line(text, "Sans", FontWeight::Normal, 13.0, full_w + 10.0);
         assert_eq!(unchanged, text);
 
         let target_w = full_w * 0.5;
@@ -584,9 +588,31 @@ mod tests {
         let mut pm = pixmap.as_mut();
 
         // Negative / overflowing coordinates must clip cleanly without panicking.
-        let _ = engine.draw_text(&mut pm, "Very Long Clipping Test", style, -25.0, -12.0, None, false, 20.0, 1.0);
-        let _ = engine.draw_text(&mut pm, "Off Right Edge", style, 30.0, 12.0, None, false, 20.0, 1.5);
-        let _ = engine.draw_text(&mut pm, "Far Away", style, 5000.0, 5000.0, None, false, 20.0, 1.0);
+        let _ = engine.draw_text(
+            &mut pm,
+            "Very Long Clipping Test",
+            style,
+            -25.0,
+            -12.0,
+            None,
+            false,
+            20.0,
+            1.0,
+        );
+        let _ = engine.draw_text(
+            &mut pm,
+            "Off Right Edge",
+            style,
+            30.0,
+            12.0,
+            None,
+            false,
+            20.0,
+            1.5,
+        );
+        let _ = engine.draw_text(
+            &mut pm, "Far Away", style, 5000.0, 5000.0, None, false, 20.0, 1.0,
+        );
     }
 
     #[test]

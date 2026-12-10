@@ -80,8 +80,20 @@ pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
             cr.new_sub_path();
             cr.arc(wf - r, r, r, -std::f64::consts::FRAC_PI_2, 0.0);
             cr.arc(wf - r, hf - r, r, 0.0, std::f64::consts::FRAC_PI_2);
-            cr.arc(r, hf - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
-            cr.arc(r, r, r, std::f64::consts::PI, 3.0 * std::f64::consts::FRAC_PI_2);
+            cr.arc(
+                r,
+                hf - r,
+                r,
+                std::f64::consts::FRAC_PI_2,
+                std::f64::consts::PI,
+            );
+            cr.arc(
+                r,
+                r,
+                r,
+                std::f64::consts::PI,
+                3.0 * std::f64::consts::FRAC_PI_2,
+            );
             cr.close_path();
             cr.set_source_rgba(
                 f64::from(swatch_bg.red()),
@@ -275,8 +287,10 @@ pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
     colors_drawer_box.append(&dock_sec_lbl);
 
     let mut color_rows: Vec<ColorRowWidgets> = Vec::with_capacity(ColorField::ALL.len());
-    let row_map: Rc<RefCell<HashMap<ColorField, gtk4::Revealer>>> = Rc::new(RefCell::new(HashMap::new()));
-    let swatch_btn_map: Rc<RefCell<HashMap<ColorField, gtk4::Button>>> = Rc::new(RefCell::new(HashMap::new()));
+    let row_map: Rc<RefCell<HashMap<ColorField, gtk4::Revealer>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let swatch_btn_map: Rc<RefCell<HashMap<ColorField, gtk4::Button>>> =
+        Rc::new(RefCell::new(HashMap::new()));
 
     let build_color_field = |field: ColorField| {
         let color = field.get(&cfg.theme);
@@ -400,7 +414,11 @@ pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
             let bmap = Rc::clone(&swatch_btn_map);
             swatch_btn.connect_clicked(move |_| {
                 let mut cur = exp_ref.borrow_mut();
-                let next = if *cur == Some(field) { None } else { Some(field) };
+                let next = if *cur == Some(field) {
+                    None
+                } else {
+                    Some(field)
+                };
                 *cur = next;
                 for (&f, rev) in rmap.borrow().iter() {
                     rev.set_reveal_child(next == Some(f));
@@ -436,7 +454,9 @@ pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
         }
 
         row_map.borrow_mut().insert(field, drawer_rev.clone());
-        swatch_btn_map.borrow_mut().insert(field, swatch_btn.clone());
+        swatch_btn_map
+            .borrow_mut()
+            .insert(field, swatch_btn.clone());
 
         let outer = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         outer.set_margin_top(9);
@@ -550,14 +570,32 @@ pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
             }
         }
 
-        icon_size_row.sync(c, cfg.icon_size.clamp(16, 128), &NumericField::IconSize.format_input(&cfg), true, pal);
+        icon_size_row.sync(
+            c,
+            cfg.icon_size.clamp(16, 128),
+            &NumericField::IconSize.format_input(&cfg),
+            true,
+            pal,
+        );
         tp_sync.sync(&cfg.icon_theme, &themes, pal);
         sync_entry_if_unfocused(c, &fallback_entry, &cfg.icon_fallback);
         sync_entry_if_unfocused(c, &font_family_entry, &cfg.font_family);
         font_weight_row.set_selected(c, cfg.font_weight);
 
-        border_row.sync(c, cfg.theme.border_width.min(6), &NumericField::BorderWidth.format_input(&cfg), true, pal);
-        radius_row.sync(c, cfg.theme.radius.min(32), &NumericField::Radius.format_input(&cfg), true, pal);
+        border_row.sync(
+            c,
+            cfg.theme.border_width.min(6),
+            &NumericField::BorderWidth.format_input(&cfg),
+            true,
+            pal,
+        );
+        radius_row.sync(
+            c,
+            cfg.theme.radius.min(32),
+            &NumericField::Radius.format_input(&cfg),
+            true,
+            pal,
+        );
 
         let exp = *expanded_sync.borrow();
         for cw in &color_rows {
@@ -578,9 +616,12 @@ pub fn build(ctrl: &AppController) -> (gtk4::Box, Box<dyn Fn() -> bool>) {
                     }
                 });
             }
-            cw.r_slider.sync(col.r, pal, Some(gdk::RGBA::new(0.95, 0.38, 0.42, 1.0)));
-            cw.g_slider.sync(col.g, pal, Some(gdk::RGBA::new(0.42, 0.85, 0.56, 1.0)));
-            cw.b_slider.sync(col.b, pal, Some(gdk::RGBA::new(0.42, 0.70, 0.98, 1.0)));
+            cw.r_slider
+                .sync(col.r, pal, Some(gdk::RGBA::new(0.95, 0.38, 0.42, 1.0)));
+            cw.g_slider
+                .sync(col.g, pal, Some(gdk::RGBA::new(0.42, 0.85, 0.56, 1.0)));
+            cw.b_slider
+                .sync(col.b, pal, Some(gdk::RGBA::new(0.42, 0.70, 0.98, 1.0)));
             cw.a_slider.sync(col.a, pal, Some(pal.primary));
         }
     });

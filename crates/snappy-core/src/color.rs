@@ -297,7 +297,10 @@ mod tests {
 
     #[test]
     fn parse_hex_formats() {
-        assert_eq!(Color::parse("#abc").unwrap(), Color::from_rgb(0xaa, 0xbb, 0xcc));
+        assert_eq!(
+            Color::parse("#abc").unwrap(),
+            Color::from_rgb(0xaa, 0xbb, 0xcc)
+        );
         assert_eq!(
             Color::parse("#abc8").unwrap(),
             Color::from_rgba(0xaa, 0xbb, 0xcc, 0x88)

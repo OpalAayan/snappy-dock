@@ -560,8 +560,7 @@ impl AppController {
                     mon.connect_changed(move |_, file, other_file, ev| {
                         let is_file_write = matches!(
                             ev,
-                            gio::FileMonitorEvent::Changed
-                                | gio::FileMonitorEvent::ChangesDoneHint
+                            gio::FileMonitorEvent::Changed | gio::FileMonitorEvent::ChangesDoneHint
                         );
                         let is_dir_mutation = matches!(
                             ev,
@@ -718,5 +717,24 @@ impl AppController {
                 cb(self, scope);
             }
         });
+    }
+
+    /// Flushes any pending debounced Live Apply edits, cancels monitors/timers,
+    /// and clears UI listeners to break `Rc` ↔ widget reference cycles on close.
+    pub fn shutdown(&self) {
+        if self.inner.debounce_source.borrow().is_some() {
+            self.apply_now(false);
+        }
+        for monitor in self.inner.file_monitors.borrow_mut().drain(..) {
+            monitor.cancel();
+        }
+        self.cancel_debounce();
+        if let Some(id) = self.inner.toast_source.borrow_mut().take() {
+            id.remove();
+        }
+        if let Some(id) = self.inner.external_sync_source.borrow_mut().take() {
+            id.remove();
+        }
+        self.inner.listeners.borrow_mut().clear();
     }
 }
