@@ -206,6 +206,46 @@ snappy-dock --help           # Print usage summary (-h)
 
 ---
 
+## Credits & Inspiration
+
+| Project                                             | Contribution                                                      |
+| -----------------------------------------------------| -------------------------------------------------------------------|
+|
+ **[nwg-dock-hyprland](https://github.com/nwg-piotr/nwg-dock-hyprland) & [nwg-dock](https://github.com/nwg-piotr/nwg-dock)** | Massive inspiration |
+
+
+## AI Disclosure
+
+> **Snappy Dock** was originally written by me in **QML + C** and has since been rewritten in **Rust** using [`tiny-skia`](https://crates.io/crates/tiny-skia) and **GTK4** (for the settings app), with the assistance of **Google Gemini Neon** on **Antigravity**.
+> 
+> The codebase has been-and will continue to be-reviewed and tested under my direct supervision on my local machine before any commit to `main`, ensuring safety, stability, and a reliable daily-driver experience.
+
+ _I wish, i can vibe while coding too~ rather than arguing with agents to translate the damn thing as intended_
+
+---
+
+<div align="center">
+
+### Made with love by [OpalAayan](mailto:YougurtMyFace@proton.me) & [Badboii](https://github.com/WickedKakashi)
+
+[![Star](https://img.shields.io/github/stars/OpalAayan/snappy-switcher?style=social)](https://github.com/OpalAayan/snappy-switcher)
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=opalaayan%2Fsnappy-dock&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=opalaayan/snappy-dock&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=opalaayan/snappy-dock&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=opalaayan/snappy-dock&type=date&legend=top-left" />
+ </picture>
+</a>
+
+<p align="center"><img src="https://raw.githubusercontent.com/catppuccin/catppuccin/main/assets/footers/gray0_ctp_on_line.svg?sanitize=true" /></p>
+
+<sub>Licensed under GPL-3.0</sub>
+
+</div>
+
 ## License
 
 Licensed under the [MIT License](LICENSE). Copyright (c) 2026 Aayan~.
